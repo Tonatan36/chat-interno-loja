@@ -192,10 +192,35 @@ ações são recusadas pelo banco e a tela avisa para rodar o SQL.
 - Quem recebe precisa estar com o chat aberto e logado (não é push com o
   app fechado); microfone precisa de permissão no navegador.
 
+## Operação da loja (rodar o SQL de novo)
+- **Status operacional** nas salas: “🟠 Marcar pendente” → Em andamento →
+  Resolvido (quem/quando gravados pelo banco). **📋 Pendências de hoje**
+  na lateral lista só pendente/em andamento do dia (passagem de turno).
+  KPI `chat_kpi_resolucao`: tempo médio de resolução por sala/dia.
+- **Menções** `@nome`/`@setor` (`@caixa`, `@adm`, `@entregas`...): destaque
+  amarelo e aviso sonoro/notificação mesmo com outra sala aberta (com o 🔔
+  ligado). Sugestões aparecem ao digitar `@`.
+- **Respostas rápidas** com `/`: `/romaneio`, `/recebido`, `/cliente` prontas;
+  `/pix`, `/horario`, `/endereco` pedem o texto real na 1ª vez e guardam só
+  no aparelho (nenhum dado inventado no código).
+- **Reações** 👍 👀 ✅ ⚠️. **Encaminhar** ↪ entre salas/privados sem baixar
+  o anexo (mesmo arquivo no bucket; RLS só deixa encaminhar o que a pessoa
+  pode ver e com o mesmo anexo da origem; privado pede confirmação antes
+  de sair do privado; se a mensagem original for apagada, o anexo some).
+- **Enquete rápida** 📊 (2–6 opções, 1 voto por pessoa, trocar/tirar voto).
+- **Avisos só leitura**: por padrão só responsável/ADM postam em Avisos;
+  o responsável liga/desliga no ⚙️ Painel da equipe (`chat_salas.somente_adm`,
+  rodar o schema de novo não desfaz a escolha). Equipe lê e confirma.
+- **“Li e entendi”** em aviso fixado, com quem já confirmou (explícito,
+  diferente do ✓✓ automático).
+- **Transcrever áudio**: botão preparado no player, mas **não ativado** —
+  exige Edge Function no Supabase + serviço de transcrição (chave/custo).
+  Sem isso o chat não inventa texto; usar ▶ Ouvir.
+
 ## Limites
 - Editar/apagar: só a própria mensagem (apagar é suave: vira “Mensagem apagada” e o anexo/áudio sai do bucket). Fixar/desfixar e painel: só o responsável, que não consegue se desativar/rebaixar pelo painel. Privado 1 a 1: só os dois leem/enviam/reagem (RLS), anexo/áudio privado idem; responder só cita mensagem da mesma conversa.
 - Aviso sonoro/notificação: só com a aba aberta (não é push com o app fechado); o navegador pode pedir permissão de notificação ao ligar o 🔔, e o som só destrava depois de um clique na página. Foto de perfil: JPG/PNG/WEBP/GIF até 5 MB, bucket privado com link assinado de 1 h.
-- Áudio: 1 por mensagem, até 5 minutos/10 MB, sem transcrição. Navegador
+- Áudio: 1 por mensagem, até 5 minutos/10 MB, transcrição só com Edge Function/serviço externo (não ativada). Navegador
   antigo sem `MediaRecorder` (ex.: Safari muito velho) não grava — o site
   avisa na tela; ouvir funciona onde o player do navegador tocar webm/mp4.
 - Anexo: 1 arquivo por mensagem, até 10 MB, só os tipos listados acima

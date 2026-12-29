@@ -334,12 +334,12 @@ test('bug Avisos/Minha foto: handlers antes da sessão e cache versionado', asyn
   }
   assert.doesNotMatch(app, /^if \(demo\) iniciarDemo\(\);/m);
   // Tela nova nunca pode rodar com JS/CSS antigos do cache (foi o bug real).
-  assert.match(html, /js\/app\.js\?v=9/);
-  assert.match(html, /style\.css\?v=9/);
-  assert.match(app, /from '\.\/utils\.js\?v=9'/);
-  assert.match(app, /from '\.\/config\.js\?v=9'/);
-  assert.match(sw, /chat-loja-casca-v9/);
-  assert.match(sw, /js\/app\.js\?v=9/);
+  assert.match(html, /js\/app\.js\?v=10/);
+  assert.match(html, /style\.css\?v=10/);
+  assert.match(app, /from '\.\/utils\.js\?v=10'/);
+  assert.match(app, /from '\.\/config\.js\?v=10'/);
+  assert.match(sw, /chat-loja-casca-v10/);
+  assert.match(sw, /js\/app\.js\?v=10/);
   assert.match(app, /updateViaCache: 'none'/);
 });
 
@@ -490,7 +490,7 @@ test('mobile: menu gaveta ☰, conversa tela cheia, fecha ao escolher', async ()
   assert.match(app, /async function trocarSala\(salaId\) \{\s*fecharMenuMobile\(\);/);
   assert.match(app, /async function trocarPrivado\(pessoaId\) \{\s*fecharMenuMobile\(\);/);
   assert.ok(app.indexOf("$('menuBtn')") < app.indexOf('iniciarSessao();'));
-  assert.ok(html.includes('style.css?v=9') && html.includes('js/app.js?v=9'));
+  assert.ok(html.includes('style.css?v=10') && html.includes('js/app.js?v=10'));
 });
 
 test('fases 1-2: package module, online por id, trigger apagada sem fixar', async () => {
@@ -573,7 +573,7 @@ test('fase 3: compressão, foto renovada, conexão, manter anexo, paginação', 
   assert.match(imagem, /imageOrientation: 'from-image'/);
   assert.match(app, /comprimirImagem\(arquivo\)/);
   assert.match(app, /comprimirImagem\(arquivo, 512\)/);
-  assert.match(sw, /js\/imagem\.js\?v=9/);
+  assert.match(sw, /js\/imagem\.js\?v=10/);
   // Foto de perfil renova em 50 min e no onerror.
   assert.match(app, /50 \* 60 \* 1000/);
   assert.match(app, /renovarFotosExpiradas/);
@@ -605,4 +605,92 @@ test('fase 4: views KPI só responsável, sem privado, modularização segura', 
   const readme = await readFile(new URL('../README.md', import.meta.url), 'utf8');
   assert.match(readme, /js\/imagem\.js/);
   assert.match(readme, /chat_kpi_volume_sala_hora/);
+});
+
+test('operação: status, menções, atalhos, enquete, pendências, Avisos', async () => {
+  const { proximoStatus, fuiMencionado, deveAvisarComMencao,
+    filtrarRespostasRapidas, validarEnquete, resumoEnquete, pendenciasDoDia,
+    podePostarNaSala, confirmacaoResumo, resumoReacaoEmoji, REACOES } =
+    await import('../js/utils.js');
+  assert.deepEqual(REACOES, ['👍','👀','✅','⚠️']);
+  assert.equal(proximoStatus('pendente'), 'andamento');
+  assert.equal(proximoStatus('resolvido'), 'pendente');
+  const eu = { id: 'eu', nome: 'João Pedro', papel: 'caixa' };
+  assert.equal(fuiMencionado({ autor_id: 'ana', texto: '@joao.pedro confere' }, eu), true);
+  assert.equal(fuiMencionado({ autor_id: 'ana', texto: '@caixa fecha?' }, eu), true);
+  assert.equal(fuiMencionado({ autor_id: 'ana', texto: '@adm e @vendedor' }, eu), false);
+  assert.equal(fuiMencionado({ autor_id: 'eu', texto: '@caixa' }, eu), false);
+  // Menção avisa mesmo na sala aberta; sem menção segue a regra antiga.
+  const mesma = { autor_id: 'ana', sala_id: 'geral', texto: '@caixa oi' };
+  assert.equal(deveAvisarComMencao(mesma, 'eu', { tipo: 'sala', id: 'geral' }, false, true, true), true);
+  assert.equal(deveAvisarComMencao(mesma, 'eu', { tipo: 'sala', id: 'geral' }, false, false, true), false);
+  // Atalhos sem dado inventado: pix/horario/endereco nascem sem texto.
+  const atalhos = filtrarRespostasRapidas('');
+  for (const c of ['pix','horario','endereco']) {
+    assert.equal(atalhos.find(a => a.comando === c).texto, null);
+  }
+  assert.ok(atalhos.find(a => a.comando === 'romaneio').texto.length > 10);
+  assert.deepEqual(validarEnquete('Ordem?', ['A','B']).opcoes, ['A','B']);
+  assert.equal(validarEnquete('Ordem?', ['A']).ok, false);
+  assert.equal(validarEnquete('Ordem?', ['A','a']).ok, false);
+  assert.deepEqual(resumoEnquete([
+    { mensagem_id: 'm', usuario_id: 'eu', opcao: 1 },
+    { mensagem_id: 'm', usuario_id: 'ana', opcao: 1 },
+    { mensagem_id: 'x', usuario_id: 'ana', opcao: 0 },
+  ], 'm', 2, 'eu'), { contagens: [0,2], total: 2, meuVoto: 1 });
+  const hoje = new Date(); const ontem = new Date(Date.now() - 86400000);
+  const lista = pendenciasDoDia([
+    { sala_id: 'balcao', status_operacional: 'pendente', criado_em: hoje.toISOString() },
+    { sala_id: 'balcao', status_operacional: 'resolvido', criado_em: hoje.toISOString() },
+    { sala_id: null, status_operacional: 'pendente', criado_em: hoje.toISOString() },
+    { sala_id: 'entregas', status_operacional: 'andamento', criado_em: ontem.toISOString() },
+  ], hoje);
+  assert.equal(lista.length, 1);
+  const cfg = { avisos: { somente_adm: true } };
+  assert.equal(podePostarNaSala('avisos', 'vendedor', cfg), false);
+  assert.equal(podePostarNaSala('avisos', 'adm', cfg), true);
+  assert.equal(podePostarNaSala('avisos', 'responsavel', cfg), true);
+  assert.equal(podePostarNaSala('geral', 'vendedor', cfg), true);
+  assert.equal(podePostarNaSala('avisos', 'vendedor', {}), true);
+  assert.deepEqual(confirmacaoResumo([
+    { mensagem_id: 'm', usuario_id: 'eu' }, { mensagem_id: 'm', usuario_id: 'ana' },
+  ], 'm', 'eu'), { total: 2, euConfirmei: true, ids: ['eu','ana'] });
+  assert.deepEqual(resumoReacaoEmoji([
+    { mensagem_id: 'm', usuario_id: 'eu', emoji: '👀' },
+    { mensagem_id: 'm', usuario_id: 'ana', emoji: '👍' },
+  ], 'm', 'eu', '👀'), { total: 1, euReagi: true });
+});
+
+test('operação: RLS status/enquete/confirmação/encaminhar/Avisos, sem busca', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const schema = await readFile(new URL('../supabase/schema.sql', import.meta.url), 'utf8');
+  const app = await readFile(new URL('../js/app.js', import.meta.url), 'utf8');
+  const html = await readFile(new URL('../index.html', import.meta.url), 'utf8');
+  for (const nome of ['status_operacional','status_por','encaminhada_de',
+    'enquete_opcoes','chat_enquete_votos','chat_confirmacoes','somente_adm',
+    'chat_pode_postar_sala','chat_encaminhamento_valido',
+    'chat_equipe_status_mensagem','chat_kpi_resolucao']) {
+    assert.ok(schema.includes(nome), `schema sem ${nome}`);
+  }
+  assert.match(schema, /emoji in \('👍','👀','✅','⚠️'\)/);
+  // Encaminhar: só origem visível p/ mim e mesmo anexo da origem.
+  assert.match(schema, /p_anexo_path is null or p_anexo_path = m\.anexo_path/);
+  assert.match(schema, /chat_pode_postar_sala\(sala_id\)/);
+  // Voto/confirmação só em mensagem visível; confirmação só fixado.
+  assert.match(schema, /chat_equipe_vota[\s\S]*?chat_pode_ver_mensagem\(mensagem_id\)/);
+  assert.match(schema, /chat_equipe_confirma[\s\S]*?m\.fixado and m\.apagado_em is null/);
+  // Status quem/quando é do banco.
+  assert.match(schema, /new\.status_por := auth\.uid\(\);\s*\n\s*new\.status_em := now\(\);/);
+  for (const id of ['pendenciasBtn','enqueteBtn','sugestoes','encaminharView',
+    'pendenciasView','somenteLeituraBar']) {
+    assert.ok(html.includes(`id="${id}"`), `html sem ${id}`);
+  }
+  for (const fn of ['mudarStatus','votarEnquete','alternarConfirmacao',
+    'abrirEncaminhar','abrirPendencias','atualizarSugestoes','fuiMencionado']) {
+    assert.ok(app.includes(fn), `app sem ${fn}`);
+  }
+  // Transcrição: botão preparado, sem inventar texto nem chave no cliente.
+  assert.match(app, /Transcrição ainda não ativada/);
+  assert.doesNotMatch(html, /id="busca|Buscar conversa/);
+  assert.ok(html.includes('style.css?v=10') && html.includes('js/app.js?v=10'));
 });

@@ -1,5 +1,5 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
-import { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY } from './config.js?v=9';
+import { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY } from './config.js?v=10';
 import { SALAS, emailDoNome, validarMensagem, contarNaoLidas, horaCurta,
   validarAnexo, formatarTamanho, caminhoAnexo, validarCadastro, perfilPendente, rotuloPapel,
   escolherMimeAudio, mimeBaseAudio, nomeArquivoAudio, ehAudio, formatarDuracao,
@@ -10,8 +10,11 @@ import { SALAS, emailDoNome, validarMensagem, contarNaoLidas, horaCurta,
   confirmacaoLeitura, topicoLigacao, payloadLigacaoValido,
   LIGACAO_ICE_SERVERS, LIGACAO_TIMEOUT_MS, rotuloEstadoLigacao,
   chaveDia, rotuloDia, agruparComAnterior, pertoDoFim, PAGINA_MENSAGENS,
-  chaveConversa, mesclarMensagens, nomeArquivoColado, rotuloConexao } from './utils.js?v=9';
-import { comprimirImagem } from './imagem.js?v=9';
+  chaveConversa, mesclarMensagens, nomeArquivoColado, rotuloConexao,
+  REACOES, STATUS_OPERACIONAL, proximoStatus, resumoReacaoEmoji, fuiMencionado,
+  deveAvisarComMencao, filtrarRespostasRapidas, validarEnquete, resumoEnquete,
+  pendenciasDoDia, podePostarNaSala, confirmacaoResumo, slugNome } from './utils.js?v=10';
+import { comprimirImagem } from './imagem.js?v=10';
 
 const $ = id => document.getElementById(id);
 const demo = new URLSearchParams(location.search).has('demo');
@@ -41,6 +44,10 @@ let audioTimer = null;
 let audioSegundos = 0;
 const AUDIO_MAX_SEGUNDOS = 300;
 let reacoes = [];
+let votosEnquete = [];
+let confirmacoes = [];
+let salasConfig = {}; // sala_id -> { somente_adm }
+let encaminhando = null;
 let fotoUrls = new Map();
 let respondendoA = null;
 let editando = null;
@@ -98,6 +105,7 @@ function mostrarApp() {
   desenharSalas();
   desenharEquipe();
   atualizarCabecalho();
+  atualizarBotaoPendencias();
 }
 
 // Conta criada mas ainda não liberada: NÃO carrega mensagens/anexos nem
@@ -157,6 +165,13 @@ function atualizarCabecalho() {
     $('texto').placeholder = 'Digite uma mensagem para a loja...';
     $('ligarBtn').hidden = true;
   }
+  const podePostar = conversaAtual.tipo !== 'sala'
+    || podePostarNaSala(conversaAtual.id, eu?.papel, salasConfig);
+  $('somenteLeituraBar').hidden = podePostar;
+  for (const id of ['texto','enviarBtn','anexoBtn','audioBtn','enqueteBtn']) {
+    const el = $(id); if (el) el.disabled = !podePostar;
+  }
+  if (!podePostar) $('texto').placeholder = 'Avisos só leitura para a equipe';
 }
 
 // Lista da equipe ativa (menos eu): clicar abre o privado 1 a 1.
@@ -236,6 +251,16 @@ function desenharFixado() {
   const nome = perfis.get(fixada.autor_id)?.nome || fixada.autor_nome || 'Equipe';
   texto.textContent = `${nome}: ${textoCitacao(fixada)}`;
   bar.append(pin, texto);
+  const conf = confirmacaoResumo(confirmacoes, fixada.id, eu.id);
+  const confInfo = document.createElement('span'); confInfo.className = 'confirmacao-info';
+  const nomesConf = conf.ids.map(id => perfis.get(id)?.nome || 'Equipe');
+  confInfo.textContent = conf.total ? `✓ ${conf.total} confirmou: ${nomesConf.join(', ')}` : 'Ninguém confirmou ainda';
+  bar.append(confInfo);
+  const confBtn = document.createElement('button');
+  confBtn.type = 'button'; confBtn.className = 'acao' + (conf.euConfirmei ? ' reagi' : '');
+  confBtn.textContent = conf.euConfirmei ? '✅ Li e entendi' : 'Li e entendi';
+  confBtn.onclick = () => alternarConfirmacao(fixada);
+  bar.append(confBtn);
   if (eu.papel === 'responsavel') {
     const btn = document.createElement('button');
     btn.type = 'button'; btn.className = 'acao'; btn.textContent = 'Desfixar';
@@ -254,10 +279,29 @@ function acoesMensagem(m) {
   };
   if (!m.apagado_em) {
     botao('↩ Responder', 'Responder citando esta mensagem', () => responderA(m));
-    const r = resumoReacao(reacoes, m.id, eu.id);
-    botao(`${REACAO_EMOJI}${r.total ? ` ${r.total}` : ''}`,
-      r.euReagi ? 'Tirar meu 👍' : 'Reagir com 👍',
-      () => alternarReacao(m), r.euReagi ? 'reagi' : '');
+    for (const emoji of REACOES) {
+      const r = resumoReacaoEmoji(reacoes, m.id, eu.id, emoji);
+      botao(`${emoji}${r.total ? ` ${r.total}` : ''}`,
+        r.euReagi ? `Tirar meu ${emoji}` : `Reagir com ${emoji}`,
+        () => alternarReacao(m, emoji), r.euReagi ? 'reagi' : '');
+    }
+    botao('↪ Encaminhar', 'Encaminhar para sala ou pessoa', () => abrirEncaminhar(m));
+    if (m.sala_id) {
+      if (!m.status_operacional) {
+        botao('🟠 Marcar pendente', 'Virar pendência operacional',
+          () => mudarStatus(m, 'pendente'));
+      } else {
+        const prox = proximoStatus(m.status_operacional);
+        botao(`${STATUS_OPERACIONAL[prox].icone} ${STATUS_OPERACIONAL[prox].rotulo}`,
+          'Avançar status operacional', () => mudarStatus(m, prox));
+      }
+    }
+    if (m.fixado) {
+      const conf = confirmacaoResumo(confirmacoes, m.id, eu.id);
+      botao(conf.euConfirmei ? `✅ Li e entendi (${conf.total})` : `Li e entendi (${conf.total})`,
+        'Confirmar leitura do aviso fixado', () => alternarConfirmacao(m),
+        conf.euConfirmei ? 'reagi' : '');
+    }
     if (eu.papel === 'responsavel') {
       botao(m.fixado ? '📌 Desfixar' : '📌 Fixar', 'Fixar aviso no topo da conversa',
         () => alternarFixado(m));
@@ -294,6 +338,43 @@ function atualizarTicks() {
     const novo = m && ticksEl(m);
     if (novo) span.replaceWith(novo);
   }
+}
+
+function textoComMencoes(texto) {
+  const p = document.createElement('p');
+  const partes = String(texto).split(/(\s@[^\s]+|^@[^\s]+)/g);
+  for (const parte of partes) {
+    if (/^\s?@/.test(parte)) {
+      const span = document.createElement('span'); span.className = 'mencao';
+      span.textContent = parte; p.append(span);
+    } else p.append(document.createTextNode(parte));
+  }
+  return p;
+}
+function enqueteEl(m) {
+  const box = document.createElement('div'); box.className = 'enquete';
+  const resumo = resumoEnquete(votosEnquete, m.id, m.enquete_opcoes.length, eu.id);
+  m.enquete_opcoes.forEach((opcao, i) => {
+    const btn = document.createElement('button'); btn.type = 'button';
+    btn.className = 'enquete-opcao' + (resumo.meuVoto === i ? ' meu-voto' : '');
+    const pct = resumo.total ? Math.round(100 * resumo.contagens[i] / resumo.total) : 0;
+    const barra = document.createElement('i'); barra.className = 'enquete-barra';
+    barra.style.width = `${pct}%`;
+    const rotulo = document.createElement('span');
+    rotulo.textContent = `${resumo.meuVoto === i ? '✅ ' : ''}${opcao} · ${resumo.contagens[i]} voto(s) (${pct}%)`;
+    btn.append(barra, rotulo);
+    btn.onclick = () => votarEnquete(m, i);
+    box.append(btn);
+  });
+  const total = document.createElement('small');
+  total.textContent = `📊 ${resumo.total} voto(s) — toque de novo na sua opção para tirar o voto`;
+  box.append(total);
+  return box;
+}
+function atualizarBotaoPendencias() {
+  const btn = $('pendenciasBtn'); if (!btn || !eu) return;
+  const n = pendenciasDoDia(mensagens).length;
+  btn.textContent = `📋 Pendências de hoje${n ? ` (${n})` : ''}`;
 }
 
 // Scroll inteligente: mensagem nova só rola sozinha se a pessoa já estava
@@ -364,12 +445,22 @@ function desenharMensagens(manterScroll = false, forcarFim = false) {
       p.textContent = '🚫 Mensagem apagada';
       div.append(p);
     } else {
-      if (m.texto) {
-        const p = document.createElement('p');
-        p.textContent = m.texto;
-        div.append(p);
+      if (m.encaminhada_de) {
+        const enc = document.createElement('div'); enc.className = 'encaminhada';
+        enc.textContent = '↪ Encaminhada';
+        div.append(enc);
       }
+      if (m.texto) div.append(textoComMencoes(m.texto));
+      if (m.enquete_opcoes?.length) div.append(enqueteEl(m));
       if (m.anexo_nome) div.append(cartaoAnexo(m));
+      if (m.status_operacional && STATUS_OPERACIONAL[m.status_operacional]) {
+        const st = document.createElement('div');
+        st.className = `status-badge status-${m.status_operacional}`;
+        const quem = m.status_por ? (perfis.get(m.status_por)?.nome || 'Equipe') : null;
+        st.textContent = `${STATUS_OPERACIONAL[m.status_operacional].icone} ${STATUS_OPERACIONAL[m.status_operacional].rotulo}`
+          + (quem ? ` · ${quem} ${horaCurta(m.status_em)}` : '');
+        div.append(st);
+      }
     }
     const acoes = acoesMensagem(m);
     if (acoes.childNodes.length) div.append(acoes);
@@ -426,6 +517,13 @@ function cartaoAnexo(m) {
     : String(m.anexo_tipo).startsWith('image/') ? 'Ver foto' : 'Abrir';
   btn.onclick = () => abrirAnexo(m, btn, card);
   card.append(icone, info, btn);
+  if (ehAudio(m.anexo_tipo)) {
+    const tr = document.createElement('button'); tr.type = 'button';
+    tr.textContent = 'Transcrever';
+    tr.title = 'Transcrição de áudio (precisa ativar no servidor)';
+    tr.onclick = () => alert('Transcrição ainda não ativada: ela precisa de uma Edge Function no Supabase com um serviço de transcrição (chave/custo). Sem isso, o chat não inventa texto do áudio. Por enquanto, use ▶ Ouvir.');
+    card.append(tr);
+  }
   return card;
 }
 
@@ -595,7 +693,17 @@ async function carregarAnteriores() {
         .select('*').in('mensagem_id', pagina.map(m => m.id));
       for (const r of novasReacoes || []) {
         if (!reacoes.some(x => x.mensagem_id === r.mensagem_id
-            && x.usuario_id === r.usuario_id)) reacoes.push(r);
+            && x.usuario_id === r.usuario_id && x.emoji === r.emoji)) reacoes.push(r);
+      }
+      const [{ data: novosVotos }, { data: novasConf }] = await Promise.all([
+        supabase.from('chat_enquete_votos').select('*').in('mensagem_id', pagina.map(m => m.id)),
+        supabase.from('chat_confirmacoes').select('*').in('mensagem_id', pagina.map(m => m.id)),
+      ]);
+      for (const v of novosVotos || []) {
+        if (!votosEnquete.some(x => x.mensagem_id === v.mensagem_id && x.usuario_id === v.usuario_id)) votosEnquete.push(v);
+      }
+      for (const c of novasConf || []) {
+        if (!confirmacoes.some(x => x.mensagem_id === c.mensagem_id && x.usuario_id === c.usuario_id)) confirmacoes.push(c);
       }
     }
     // Mantém a posição de leitura: compensa a altura que entrou no topo.
@@ -650,15 +758,27 @@ async function carregarTudo() {
     return [...pagina, ...fixada];
   }));
   mensagens = mesclarMensagens([], paginas.flat());
-  const [{ data: listaLeituras }, { data: listaLeiturasPrivadas }, { data: listaReacoes }] =
+  const { data: listaSalas } = await supabase.from('chat_salas')
+    .select('id,somente_adm');
+  salasConfig = Object.fromEntries((listaSalas || []).map(x => [x.id, x]));
+  const idsMsgs = mensagens.map(m => m.id);
+  const [{ data: listaLeituras }, { data: listaLeiturasPrivadas }, { data: listaReacoes },
+    { data: listaVotos }, { data: listaConfirmacoes }] =
     await Promise.all([
       supabase.from('chat_leituras').select('*'),
       supabase.from('chat_leituras_privadas').select('*'),
       mensagens.length
-        ? supabase.from('chat_reacoes').select('*')
-            .in('mensagem_id', mensagens.map(m => m.id))
+        ? supabase.from('chat_reacoes').select('*').in('mensagem_id', idsMsgs)
+        : Promise.resolve({ data: [] }),
+      mensagens.length
+        ? supabase.from('chat_enquete_votos').select('*').in('mensagem_id', idsMsgs)
+        : Promise.resolve({ data: [] }),
+      mensagens.length
+        ? supabase.from('chat_confirmacoes').select('*').in('mensagem_id', idsMsgs)
         : Promise.resolve({ data: [] }),
     ]);
+  votosEnquete = listaVotos || [];
+  confirmacoes = listaConfirmacoes || [];
   leituras = {}; leiturasSalasOutros = {};
   for (const l of listaLeituras || []) {
     if (l.usuario_id === eu.id) leituras[l.sala_id] = l.ultima_leitura_em;
@@ -683,11 +803,12 @@ function assinarRealtime() {
       if (mensagensDaConversa([m], conversaAtual, eu.id).length) {
         desenharMensagens(false, m.autor_id === eu.id); marcarConversaAtualLida();
       } else atualizarNaoLidas();
+      atualizarBotaoPendencias();
     })
     .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'chat_mensagens' }, ({ new: m }) => {
       const i = mensagens.findIndex(x => x.id === m.id);
       if (i >= 0) mensagens[i] = m; else mensagens.push(m);
-      desenharMensagens(true); atualizarNaoLidas();
+      desenharMensagens(true); atualizarNaoLidas(); atualizarBotaoPendencias();
     })
     .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'chat_mensagens' }, ({ old: m }) => {
       mensagens = mensagens.filter(x => x.id !== m.id);
@@ -696,12 +817,42 @@ function assinarRealtime() {
     .on('postgres_changes', { event: '*', schema: 'public', table: 'chat_reacoes' }, payload => {
       if (payload.eventType === 'INSERT') {
         if (!reacoes.some(r => r.mensagem_id === payload.new.mensagem_id
-          && r.usuario_id === payload.new.usuario_id)) reacoes.push(payload.new);
+          && r.usuario_id === payload.new.usuario_id
+          && r.emoji === payload.new.emoji)) reacoes.push(payload.new);
       } else if (payload.eventType === 'DELETE') {
         reacoes = reacoes.filter(r => !(r.mensagem_id === payload.old.mensagem_id
-          && r.usuario_id === payload.old.usuario_id));
+          && r.usuario_id === payload.old.usuario_id
+          && (!payload.old.emoji || r.emoji === payload.old.emoji)));
       }
       desenharMensagens(true);
+    })
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'chat_enquete_votos' }, payload => {
+      if (payload.eventType === 'DELETE') {
+        votosEnquete = votosEnquete.filter(v => !(v.mensagem_id === payload.old.mensagem_id
+          && v.usuario_id === payload.old.usuario_id));
+      } else if (payload.new?.mensagem_id) {
+        votosEnquete = votosEnquete.filter(v => !(v.mensagem_id === payload.new.mensagem_id
+          && v.usuario_id === payload.new.usuario_id));
+        votosEnquete.push(payload.new);
+      }
+      desenharMensagens(true);
+    })
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'chat_confirmacoes' }, payload => {
+      if (payload.eventType === 'DELETE') {
+        confirmacoes = confirmacoes.filter(c => !(c.mensagem_id === payload.old.mensagem_id
+          && c.usuario_id === payload.old.usuario_id));
+      } else if (payload.new?.mensagem_id
+          && !confirmacoes.some(c => c.mensagem_id === payload.new.mensagem_id
+            && c.usuario_id === payload.new.usuario_id)) {
+        confirmacoes.push(payload.new);
+      }
+      desenharMensagens(true);
+    })
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'chat_salas' }, payload => {
+      if (payload.new?.id) {
+        salasConfig[payload.new.id] = payload.new;
+        atualizarCabecalho();
+      }
     })
     .on('postgres_changes', { event: '*', schema: 'public', table: 'chat_leituras' }, payload => {
       const l = payload.new;
@@ -813,7 +964,13 @@ function iniciarDemo() {
     ['demo-Pedro', { nome: 'Pedro', papel: 'suporte', ativo: true, foto_path: null }],
     ['demo-Maria', { nome: 'Maria', papel: 'vendedor', ativo: false, foto_path: null }],
   ]);
+  salasConfig = { avisos: { id: 'avisos', somente_adm: true } };
   mensagens[0].fixado = true;
+  mensagens[1].status_operacional = 'pendente';
+  mensagens[3].status_operacional = 'andamento';
+  mensagens[3].status_por = 'demo-Carlos';
+  mensagens[3].status_em = new Date().toISOString();
+  votosEnquete = []; confirmacoes = [];
   const agoraDemo = new Date(Date.now() + 60000).toISOString();
   leiturasSalasOutros = { geral: { 'demo-Carlos': agoraDemo, 'demo-Ana': agoraDemo } };
   leiturasPrivadasOutros = {};
@@ -984,11 +1141,14 @@ $('texto').addEventListener('paste', ev => {
 $('anexoRemover').addEventListener('click', limparAnexoPendente);
 
 // Envia texto e/ou arquivo (anexo do clipe ou áudio gravado) para a sala atual.
-async function enviarMensagem(texto, arquivo) {
+async function enviarMensagem(texto, arquivo, extra = {}) {
   if (demo) {
     const destino = destinoMensagem(conversaAtual, eu.id);
     mensagens.push({ id: crypto.randomUUID(), ...destino, autor_id: eu.id,
-      responde_a: respondendoA?.id || null,
+      responde_a: extra.responde_a ?? respondendoA?.id ?? null,
+      encaminhada_de: extra.encaminhada_de || null,
+      enquete_opcoes: extra.enquete_opcoes || null,
+      status_operacional: extra.status_operacional || null,
       autor_nome: eu.nome, texto, criado_em: new Date().toISOString(),
       ...(arquivo ? { anexo_nome: arquivo.name, anexo_tipo: arquivo.type,
         anexo_tamanho: arquivo.size, anexo_url_local: URL.createObjectURL(arquivo) } : {}) });
@@ -1011,11 +1171,15 @@ async function enviarMensagem(texto, arquivo) {
       anexo = { anexo_path: caminho, anexo_nome: arquivoFinal.name,
         anexo_tipo: mimeBaseAudio(arquivoFinal.type) || arquivoFinal.type, anexo_tamanho: arquivoFinal.size };
     }
-    const destino = destinoMensagem(conversaAtual, eu.id);
+    const destino = extra.destino || destinoMensagem(conversaAtual, eu.id);
     if (!destino) throw new Error('destino inválido');
     const { error } = await supabase.from('chat_mensagens')
       .insert({ ...destino, autor_id: eu.id, texto: texto || null,
-        responde_a: respondendoA?.id || null, ...anexo });
+        responde_a: extra.responde_a ?? respondendoA?.id ?? null,
+        encaminhada_de: extra.encaminhada_de || null,
+        enquete_opcoes: extra.enquete_opcoes || null,
+        status_operacional: extra.status_operacional || null,
+        ...(extra.anexo_existente || {}), ...anexo });
     if (error) throw error;
     return true; // a mensagem aparece pelo Realtime
   } catch {
@@ -1202,11 +1366,12 @@ function tocarAviso() {
 }
 
 function avisarNovaMensagem(m) {
-  if (!deveAvisar(m, eu.id, conversaAtual, document.hidden, avisoLigado)) return;
+  const mencionado = fuiMencionado(m, eu);
+  if (!deveAvisarComMencao(m, eu.id, conversaAtual, document.hidden, avisoLigado, mencionado)) return;
   tocarAviso();
   if ('Notification' in window && Notification.permission === 'granted') {
     const nome = perfis.get(m.autor_id)?.nome || 'Equipe';
-    const n = new Notification(tituloAviso(m, nome),
+    const n = new Notification((mencionado ? '📣 Mencionou você · ' : '') + tituloAviso(m, nome),
       { body: corpoAviso(m), tag: `chat-${m.id}` });
     n.onclick = () => { window.focus(); n.close(); };
   }
@@ -1288,20 +1453,20 @@ async function apagarMensagem(m) {
   desenharMensagens(true);
 }
 
-async function alternarReacao(m) {
-  const r = resumoReacao(reacoes, m.id, eu.id);
+async function alternarReacao(m, emoji = REACAO_EMOJI) {
+  const r = resumoReacaoEmoji(reacoes, m.id, eu.id, emoji);
   if (!demo) {
     const q = r.euReagi
       ? supabase.from('chat_reacoes').delete()
-          .eq('mensagem_id', m.id).eq('usuario_id', eu.id).eq('emoji', REACAO_EMOJI)
+          .eq('mensagem_id', m.id).eq('usuario_id', eu.id).eq('emoji', emoji)
       : supabase.from('chat_reacoes')
-          .insert({ mensagem_id: m.id, usuario_id: eu.id, emoji: REACAO_EMOJI });
+          .insert({ mensagem_id: m.id, usuario_id: eu.id, emoji });
     const { error } = await q;
     if (error) { alert('Não foi possível reagir. Rode o SQL atualizado e tente de novo.'); return; }
   }
   reacoes = r.euReagi
-    ? reacoes.filter(x => !(x.mensagem_id === m.id && x.usuario_id === eu.id))
-    : [...reacoes, { mensagem_id: m.id, usuario_id: eu.id, emoji: REACAO_EMOJI }];
+    ? reacoes.filter(x => !(x.mensagem_id === m.id && x.usuario_id === eu.id && x.emoji === emoji))
+    : [...reacoes, { mensagem_id: m.id, usuario_id: eu.id, emoji }];
   desenharMensagens(true);
 }
 
@@ -1358,6 +1523,30 @@ $('fotoInput').addEventListener('change', () => {
 function desenharPainel() {
   const lista = $('painelLista');
   lista.replaceChildren();
+  const cfg = document.createElement('div'); cfg.className = 'painel-item';
+  const cfgTexto = document.createElement('div'); cfgTexto.className = 'quem';
+  const cfgTitulo = document.createElement('strong');
+  cfgTitulo.textContent = '🔒 Avisos só responsável/ADM postam';
+  const cfgSub = document.createElement('small');
+  cfgSub.textContent = salasConfig.avisos?.somente_adm
+    ? 'Ligado: equipe só lê e confirma “Li e entendi”.'
+    : 'Desligado: toda a equipe posta em Avisos.';
+  cfgTexto.append(cfgTitulo, cfgSub);
+  const cfgBtn = document.createElement('button'); cfgBtn.type = 'button';
+  cfgBtn.className = salasConfig.avisos?.somente_adm ? 'secondary' : 'primary';
+  cfgBtn.textContent = salasConfig.avisos?.somente_adm ? 'Desligar' : 'Ligar';
+  cfgBtn.onclick = async () => {
+    const novoValor = !salasConfig.avisos?.somente_adm;
+    if (!demo) {
+      const { error } = await supabase.from('chat_salas')
+        .update({ somente_adm: novoValor }).eq('id', 'avisos');
+      if (error) { $('painelErro').textContent = 'Não foi possível salvar. Rode o SQL atualizado.'; return; }
+    }
+    salasConfig.avisos = { ...(salasConfig.avisos || {}), somente_adm: novoValor };
+    desenharPainel(); atualizarCabecalho();
+  };
+  cfg.append(cfgTexto, cfgBtn);
+  lista.append(cfg);
   const pessoas = ordenarPerfisPainel(
     [...perfis.entries()].map(([id, p]) => ({ id, ...p })));
   for (const pessoa of pessoas) {
@@ -1418,6 +1607,205 @@ $('painelFechar').addEventListener('click', () => { $('painelView').hidden = tru
 $('painelView').addEventListener('click', ev => {
   if (ev.target === $('painelView')) $('painelView').hidden = true;
 });
+
+// --- Operação: status, enquete, Li e entendi, encaminhar, pendências ---
+async function mudarStatus(m, status) {
+  if (!demo) {
+    const { error } = await supabase.from('chat_mensagens')
+      .update({ status_operacional: status }).eq('id', m.id);
+    if (error) { alert('Não foi possível mudar o status. Rode o SQL atualizado e tente de novo.'); return; }
+  }
+  Object.assign(m, { status_operacional: status, status_por: eu.id,
+    status_em: new Date().toISOString() });
+  desenharMensagens(true); atualizarBotaoPendencias();
+}
+async function votarEnquete(m, opcao) {
+  const atual = resumoEnquete(votosEnquete, m.id, m.enquete_opcoes.length, eu.id).meuVoto;
+  if (!demo) {
+    const q = atual === opcao
+      ? supabase.from('chat_enquete_votos').delete()
+          .eq('mensagem_id', m.id).eq('usuario_id', eu.id)
+      : supabase.from('chat_enquete_votos').upsert(
+          { mensagem_id: m.id, usuario_id: eu.id, opcao },
+          { onConflict: 'mensagem_id,usuario_id' });
+    const { error } = await q;
+    if (error) { alert('Não foi possível votar. Rode o SQL atualizado e tente de novo.'); return; }
+  }
+  votosEnquete = votosEnquete.filter(v => !(v.mensagem_id === m.id && v.usuario_id === eu.id));
+  if (atual !== opcao) votosEnquete.push({ mensagem_id: m.id, usuario_id: eu.id, opcao });
+  desenharMensagens(true);
+}
+async function alternarConfirmacao(m) {
+  const conf = confirmacaoResumo(confirmacoes, m.id, eu.id);
+  if (!demo) {
+    const q = conf.euConfirmei
+      ? supabase.from('chat_confirmacoes').delete()
+          .eq('mensagem_id', m.id).eq('usuario_id', eu.id)
+      : supabase.from('chat_confirmacoes')
+          .insert({ mensagem_id: m.id, usuario_id: eu.id });
+    const { error } = await q;
+    if (error) { alert('Não foi possível confirmar. Rode o SQL atualizado e tente de novo.'); return; }
+  }
+  confirmacoes = conf.euConfirmei
+    ? confirmacoes.filter(c => !(c.mensagem_id === m.id && c.usuario_id === eu.id))
+    : [...confirmacoes, { mensagem_id: m.id, usuario_id: eu.id }];
+  desenharMensagens(true);
+}
+function abrirEncaminhar(m) {
+  encaminhando = m;
+  $('encaminharInfo').textContent = `“${textoCitacao(m)}” — escolha o destino. `
+    + (m.sala_id ? '' : '⚠️ Veio de conversa privada: ao encaminhar, o destino passa a ver o conteúdo.');
+  const lista = $('encaminharLista'); lista.replaceChildren();
+  const destinoBtn = (rotulo, conversa) => {
+    const b = document.createElement('button'); b.type = 'button';
+    b.className = 'pendencia-item'; b.textContent = rotulo;
+    b.onclick = () => encaminharPara(conversa);
+    lista.append(b);
+  };
+  for (const sala of SALAS) {
+    if (!podePostarNaSala(sala.id, eu.papel, salasConfig)) continue;
+    destinoBtn(`# ${sala.nome}`, { tipo: 'sala', id: sala.id });
+  }
+  for (const [id, pessoa] of [...perfis.entries()]
+      .filter(([id, p]) => id !== eu.id && p.ativo !== false)
+      .sort((a, b) => a[1].nome.localeCompare(b[1].nome, 'pt-BR'))) {
+    destinoBtn(`🔒 ${pessoa.nome} · ${rotuloPapel(pessoa.papel)}`, { tipo: 'privado', id });
+  }
+  $('encaminharView').hidden = false;
+}
+async function encaminharPara(conversa) {
+  const m = encaminhando; if (!m) return;
+  if (!m.sala_id && !confirm('Esta mensagem veio de conversa privada. Encaminhar mesmo assim? O destino vai ver o conteúdo.')) return;
+  const destino = destinoMensagem(conversa, eu.id);
+  if (!destino) return;
+  const extra = { destino, responde_a: null, encaminhada_de: m.id,
+    enquete_opcoes: m.enquete_opcoes || null };
+  if (m.anexo_path) {
+    // Mesmo arquivo no bucket (sem baixar/reenviar). O RLS de leitura passa
+    // a valer pela nova mensagem; se a original for apagada, o anexo some.
+    extra.anexo_existente = { anexo_path: m.anexo_path, anexo_nome: m.anexo_nome,
+      anexo_tipo: m.anexo_tipo, anexo_tamanho: m.anexo_tamanho };
+  }
+  const ok = await enviarMensagem(m.texto || '', null, extra);
+  if (ok) { $('encaminharView').hidden = true; encaminhando = null; alert('Encaminhada ✅'); }
+}
+$('encaminharFechar')?.addEventListener('click', () => { $('encaminharView').hidden = true; });
+$('encaminharView')?.addEventListener('click', ev => {
+  if (ev.target === $('encaminharView')) $('encaminharView').hidden = true;
+});
+$('enqueteBtn')?.addEventListener('click', async () => {
+  const pergunta = prompt('📊 Pergunta da enquete (ex.: Ordem de entrega da tarde?)');
+  if (!pergunta) return;
+  const bruto = prompt('Opções separadas por vírgula (2 a 6). Ex.: Rota A, Rota B, Esperar motorista');
+  if (!bruto) return;
+  const v = validarEnquete(pergunta, bruto.split(','));
+  if (!v.ok) { alert(v.erro); return; }
+  const ok = await enviarMensagem(`📊 ${v.pergunta}`, null, { enquete_opcoes: v.opcoes });
+  if (ok) cancelarRespostaEdicao();
+});
+async function abrirPendencias() {
+  let lista = pendenciasDoDia(mensagens);
+  if (!demo && supabase) {
+    const inicio = new Date(); inicio.setHours(0, 0, 0, 0);
+    const { data, error } = await supabase.from('chat_mensagens').select('*')
+      .not('sala_id', 'is', null)
+      .in('status_operacional', ['pendente', 'andamento'])
+      .gte('criado_em', inicio.toISOString())
+      .order('criado_em', { ascending: true }).limit(200);
+    if (!error && data) {
+      mensagens = mesclarMensagens(mensagens, data);
+      lista = pendenciasDoDia(mensagens);
+    }
+  }
+  const box = $('pendenciasLista'); box.replaceChildren();
+  if (!lista.length) {
+    const p = document.createElement('p');
+    p.textContent = 'Nenhuma pendência de hoje 🎉 Marque um recado com “🟠 Marcar pendente”.';
+    box.append(p);
+  }
+  for (const m of lista) {
+    const sala = SALAS.find(s => s.id === m.sala_id);
+    const b = document.createElement('button'); b.type = 'button';
+    b.className = 'pendencia-item';
+    const titulo = document.createElement('strong');
+    titulo.textContent = `${STATUS_OPERACIONAL[m.status_operacional].icone} # ${sala?.nome || m.sala_id} · ${perfis.get(m.autor_id)?.nome || 'Equipe'} ${horaCurta(m.criado_em)}`;
+    const sub = document.createElement('small');
+    sub.textContent = textoCitacao(m)
+      + (m.status_por ? ` — ${STATUS_OPERACIONAL[m.status_operacional].rotulo} por ${perfis.get(m.status_por)?.nome || 'Equipe'} ${horaCurta(m.status_em)}` : '');
+    b.append(titulo, sub);
+    b.onclick = async () => { $('pendenciasView').hidden = true; await trocarSala(m.sala_id); };
+    box.append(b);
+  }
+  atualizarBotaoPendencias();
+  $('pendenciasView').hidden = false;
+}
+$('pendenciasBtn')?.addEventListener('click', abrirPendencias);
+$('pendenciasFechar')?.addEventListener('click', () => { $('pendenciasView').hidden = true; });
+$('pendenciasView')?.addEventListener('click', ev => {
+  if (ev.target === $('pendenciasView')) $('pendenciasView').hidden = true;
+});
+
+// Sugestões @menção e /atalho enquanto digita.
+function fecharSugestoes() { const el = $('sugestoes'); if (el) el.hidden = true; }
+function mostrarSugestoes(itens) {
+  const box = $('sugestoes'); if (!box) return;
+  box.replaceChildren();
+  if (!itens.length) { box.hidden = true; return; }
+  for (const item of itens.slice(0, 8)) {
+    const b = document.createElement('button'); b.type = 'button';
+    b.className = 'sugestao';
+    b.append(document.createTextNode(item.rotulo));
+    if (item.detalhe) {
+      const sm = document.createElement('small'); sm.textContent = item.detalhe; b.append(sm);
+    }
+    b.onmousedown = ev => { ev.preventDefault(); item.aplicar(); fecharSugestoes(); $('texto').focus(); };
+    box.append(b);
+  }
+  box.hidden = false;
+}
+function atualizarSugestoes() {
+  const input = $('texto'); const valor = input.value;
+  const antesCursor = valor.slice(0, input.selectionStart ?? valor.length);
+  const mencao = antesCursor.match(/(?:^|\s)@([a-z0-9.]*)$/i);
+  if (mencao) {
+    const prefixo = slugNome(mencao[1]);
+    const pessoas = [...perfis.entries()]
+      .filter(([id, p]) => id !== eu?.id && p.ativo !== false)
+      .map(([, p]) => ({ slug: slugNome(p.nome), rotulo: `@${slugNome(p.nome)}`,
+        detalhe: `${p.nome} · ${rotuloPapel(p.papel)}` }));
+    const setores = ['vendedor','caixa','adm','suporte','responsavel','entregas']
+      .map(s => ({ slug: s, rotulo: `@${s}`, detalhe: 'Setor inteiro' }));
+    mostrarSugestoes([...setores, ...pessoas]
+      .filter(x => !prefixo || x.slug.startsWith(prefixo))
+      .map(x => ({ ...x, aplicar: () => {
+        input.value = valor.slice(0, antesCursor.length - mencao[0].length)
+          + (mencao[0].startsWith(' ') ? ' ' : '') + x.rotulo + ' '
+          + valor.slice(antesCursor.length);
+      } })));
+    return;
+  }
+  const atalho = antesCursor.match(/^\/([a-z]*)$/i);
+  if (atalho) {
+    mostrarSugestoes(filtrarRespostasRapidas(atalho[1]).map(r => ({
+      rotulo: `/${r.comando}`, detalhe: r.rotulo,
+      aplicar: () => {
+        let texto = r.texto;
+        if (!texto) {
+          texto = localStorage.getItem(`chat-atalho-${r.comando}`) || '';
+          if (!texto) {
+            texto = prompt(`Texto real de /${r.comando} (fica guardado só neste aparelho):`) || '';
+            if (texto) localStorage.setItem(`chat-atalho-${r.comando}`, texto);
+          }
+        }
+        if (texto) input.value = texto;
+      },
+    })));
+    return;
+  }
+  fecharSugestoes();
+}
+$('texto')?.addEventListener('input', atualizarSugestoes);
+$('texto')?.addEventListener('blur', () => setTimeout(fecharSugestoes, 150));
 
 // --- Digitando (efêmero, sem gravar) ---
 // Canal PRIVADO por conversa: sala só equipe ativa, privado só o par

@@ -506,3 +506,85 @@ export function rotuloConexao(estado) {
     offline: 'offline',
   }[estado] || 'online';
 }
+
+// --- Operação da loja: status, menções, atalhos, reações, enquete ---
+export const REACOES = ['👍','👀','✅','⚠️'];
+export const STATUS_OPERACIONAL = {
+  pendente: { rotulo: 'Pendente', icone: '🟠' },
+  andamento: { rotulo: 'Em andamento', icone: '🔵' },
+  resolvido: { rotulo: 'Resolvido', icone: '🟢' },
+};
+export function proximoStatus(status) {
+  return { pendente: 'andamento', andamento: 'resolvido', resolvido: 'pendente' }[status] || 'pendente';
+}
+export function resumoReacaoEmoji(reacoes, mensagemId, meuId, emoji) {
+  const lista=(reacoes||[]).filter(r=>r.mensagem_id===mensagemId&&r.emoji===emoji);
+  return { total: lista.length, euReagi: lista.some(r=>r.usuario_id===meuId) };
+}
+// Menções @nome (slug, ex. @joao.pedro) e @setor. Responsável também é
+// alcançável por @adm? Não: @responsavel explícito, sem surpresa.
+export const SETORES_MENCAO = ['vendedor','caixa','adm','suporte','responsavel','entregas'];
+export function mencoesDoTexto(texto) {
+  return [...String(texto||'').matchAll(/(?:^|\s)@([a-z0-9.]+)/gi)]
+    .map(m=>slugNome(m[1])).filter(Boolean);
+}
+export function fuiMencionado(m, eu) {
+  if (!m || !eu || m.autor_id===eu.id || m.apagado_em) return false;
+  const ms=mencoesDoTexto(m.texto);
+  if (ms.includes(slugNome(eu.nome))) return true;
+  const setor = eu.papel==='vendedor' ? ['vendedor'] : [eu.papel];
+  if (ms.some(x=>setor.includes(x))) return true;
+  // @entregas chama quem está na operação de entregas: vendedores+suporte.
+  return ms.includes('entregas') && ['vendedor','suporte','responsavel'].includes(eu.papel);
+}
+export function deveAvisarComMencao(m, meuId, conversaAtual, abaEscondida, avisoLigado, mencionado=false) {
+  if (!avisoLigado || !m || m.autor_id===meuId || m.apagado_em) return false;
+  if (mencionado) return true;
+  return deveAvisar(m, meuId, conversaAtual, abaEscondida, avisoLigado);
+}
+// Respostas rápidas: textos padrão SEM dado inventado. /pix, /horario e
+// /endereco pedem o texto real na 1ª vez e guardam só no aparelho.
+export const RESPOSTAS_RAPIDAS = [
+  { comando:'pix', rotulo:'Chave Pix (configurar no aparelho)', texto:null },
+  { comando:'horario', rotulo:'Horário da loja (configurar)', texto:null },
+  { comando:'endereco', rotulo:'Endereço da loja (configurar)', texto:null },
+  { comando:'romaneio', rotulo:'Conferir romaneio', texto:'Pode conferir o romaneio, por favor? Assim que confirmar, marca aqui como resolvido.' },
+  { comando:'recebido', rotulo:'Recebido, já vejo', texto:'Recebido 👀 Já estou vendo e retorno aqui.' },
+  { comando:'cliente', rotulo:'Cliente aguardando', texto:'Cliente aguardando no balcão, alguém consegue atender agora?' },
+];
+export function filtrarRespostasRapidas(prefixo) {
+  const p=slugNome(String(prefixo||'').replace(/^\//,''));
+  return RESPOSTAS_RAPIDAS.filter(r=>!p||r.comando.startsWith(p));
+}
+export function validarEnquete(pergunta, opcoes) {
+  const q=String(pergunta||'').trim();
+  const ops=(opcoes||[]).map(o=>String(o||'').trim()).filter(Boolean);
+  if (q.length<3||q.length>300) return {ok:false,erro:'Pergunta da enquete: de 3 a 300 caracteres.'};
+  if (ops.length<2||ops.length>6) return {ok:false,erro:'Enquete precisa de 2 a 6 opções.'};
+  if (ops.some(o=>o.length>80)) return {ok:false,erro:'Opção da enquete passou de 80 caracteres.'};
+  if (new Set(ops.map(o=>o.toLowerCase())).size!==ops.length) return {ok:false,erro:'Opções repetidas na enquete.'};
+  return {ok:true,pergunta:q,opcoes:ops};
+}
+export function resumoEnquete(votos, mensagemId, totalOpcoes, meuId) {
+  const lista=(votos||[]).filter(v=>v.mensagem_id===mensagemId);
+  const contagens=Array.from({length:totalOpcoes},(_,i)=>lista.filter(v=>v.opcao===i).length);
+  return { contagens, total: lista.length,
+    meuVoto: lista.find(v=>v.usuario_id===meuId)?.opcao ?? null };
+}
+export function pendenciasDoDia(mensagens, agora=new Date()) {
+  const hoje=chaveDia(agora);
+  return (mensagens||[]).filter(m=>m.sala_id&&!m.apagado_em
+    && ['pendente','andamento'].includes(m.status_operacional)
+    && chaveDia(m.criado_em)===hoje)
+    .sort((a,b)=>new Date(a.criado_em)-new Date(b.criado_em));
+}
+export function podePostarNaSala(salaId, papel, salasConfig={}) {
+  if (salaId!=='avisos') return true;
+  if (!salasConfig?.avisos?.somente_adm) return true;
+  return ['responsavel','adm'].includes(papel);
+}
+export function confirmacaoResumo(confirmacoes, mensagemId, meuId) {
+  const lista=(confirmacoes||[]).filter(c=>c.mensagem_id===mensagemId);
+  return { total: lista.length, euConfirmei: lista.some(c=>c.usuario_id===meuId),
+    ids: lista.map(c=>c.usuario_id) };
+}

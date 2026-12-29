@@ -17,6 +17,10 @@
 -- Fases 1-4 (28/12/2026, rodar de novo, idempotente): mensagem apagada
 -- nunca fica fixada (trigger) e views de KPI chat_kpi_* (só responsável
 -- no SQL Editor, sem grant p/ a equipe).
+-- Operação da loja (28/12/2026, rodar de novo): status pendente/andamento/
+-- resolvido, reações 👀✅⚠️, encaminhar sem vazar privado, enquetes,
+-- Avisos só responsável/ADM (configurável em chat_salas.somente_adm,
+-- padrão ligado p/ Avisos) e "Li e entendi" em fixados. Sem busca.
 
 create extension if not exists pgcrypto;
 
@@ -43,8 +47,10 @@ create table if not exists public.chat_salas (
   id text primary key,
   nome text not null,
   descricao text,
-  ordem int not null default 0
+  ordem int not null default 0,
+  somente_adm boolean not null default false
 );
+alter table public.chat_salas add column if not exists somente_adm boolean not null default false;
 
 create table if not exists public.chat_mensagens (
   id uuid primary key default gen_random_uuid(),
@@ -64,6 +70,11 @@ create table if not exists public.chat_mensagens (
   fixado boolean not null default false,
   fixado_por uuid references public.chat_perfis(id),
   fixado_em timestamptz,
+  status_operacional text check (status_operacional in ('pendente','andamento','resolvido')),
+  status_por uuid references public.chat_perfis(id),
+  status_em timestamptz,
+  encaminhada_de uuid references public.chat_mensagens(id) on delete set null,
+  enquete_opcoes jsonb check (enquete_opcoes is null or (jsonb_typeof(enquete_opcoes)='array' and jsonb_array_length(enquete_opcoes) between 2 and 6)),
   criado_em timestamptz not null default now(),
   constraint chat_mensagens_conteudo_check
     check (apagado_em is not null or coalesce(btrim(texto), '') <> '' or anexo_path is not null),
@@ -110,6 +121,19 @@ begin
       check (anexo_tamanho is null or anexo_tamanho between 1 and 10485760);
   end if;
 end $$;
+alter table public.chat_mensagens add column if not exists status_operacional text;
+alter table public.chat_mensagens add column if not exists status_por uuid references public.chat_perfis(id);
+alter table public.chat_mensagens add column if not exists status_em timestamptz;
+alter table public.chat_mensagens add column if not exists encaminhada_de uuid references public.chat_mensagens(id) on delete set null;
+alter table public.chat_mensagens add column if not exists enquete_opcoes jsonb;
+alter table public.chat_mensagens drop constraint if exists chat_mensagens_status_check;
+alter table public.chat_mensagens add constraint chat_mensagens_status_check
+  check (status_operacional is null or status_operacional in ('pendente','andamento','resolvido'));
+alter table public.chat_mensagens drop constraint if exists chat_mensagens_enquete_check;
+alter table public.chat_mensagens add constraint chat_mensagens_enquete_check
+  check (enquete_opcoes is null or (jsonb_typeof(enquete_opcoes)='array' and jsonb_array_length(enquete_opcoes) between 2 and 6));
+create index if not exists chat_mensagens_status_idx
+  on public.chat_mensagens (status_operacional, criado_em desc) where sala_id is not null;
 create index if not exists chat_mensagens_sala_data_idx
   on public.chat_mensagens (sala_id, criado_em desc);
 create index if not exists chat_mensagens_privado_data_idx
@@ -131,22 +155,44 @@ create table if not exists public.chat_leituras_privadas (
   check (usuario_id <> outro_id)
 );
 
--- Reação 👍 (uma por pessoa por mensagem).
+-- Reações operacionais 👍👀✅⚠️ (uma de cada por pessoa por mensagem).
 create table if not exists public.chat_reacoes (
   mensagem_id uuid not null references public.chat_mensagens(id) on delete cascade,
   usuario_id uuid not null references public.chat_perfis(id) on delete cascade,
-  emoji text not null default '👍' check (emoji = '👍'),
+  emoji text not null default '👍' check (emoji in ('👍','👀','✅','⚠️')),
   criado_em timestamptz not null default now(),
   primary key (mensagem_id, usuario_id, emoji)
 );
+alter table public.chat_reacoes drop constraint if exists chat_reacoes_emoji_check;
+alter table public.chat_reacoes add constraint chat_reacoes_emoji_check
+  check (emoji in ('👍','👀','✅','⚠️'));
 
-insert into public.chat_salas (id, nome, descricao, ordem) values
-  ('geral',   'Geral',    'Avisos rápidos de toda a loja', 1),
-  ('balcao',  'Balcão',   'Atendimento e pedidos do balcão', 2),
-  ('entregas','Entregas', 'Romaneio, motorista e rota', 3),
-  ('avisos',  'Avisos',   'Comunicados importantes', 4)
+-- Enquete rápida: 1 voto por pessoa por mensagem-enquete (trocar = update).
+create table if not exists public.chat_enquete_votos (
+  mensagem_id uuid not null references public.chat_mensagens(id) on delete cascade,
+  usuario_id uuid not null references public.chat_perfis(id) on delete cascade,
+  opcao int not null check (opcao between 0 and 5),
+  criado_em timestamptz not null default now(),
+  primary key (mensagem_id, usuario_id)
+);
+
+-- "Li e entendi" explícito em aviso fixado (diferente do ✓✓ automático).
+create table if not exists public.chat_confirmacoes (
+  mensagem_id uuid not null references public.chat_mensagens(id) on delete cascade,
+  usuario_id uuid not null references public.chat_perfis(id) on delete cascade,
+  confirmado_em timestamptz not null default now(),
+  primary key (mensagem_id, usuario_id)
+);
+
+insert into public.chat_salas (id, nome, descricao, ordem, somente_adm) values
+  ('geral',   'Geral',    'Avisos rápidos de toda a loja', 1, false),
+  ('balcao',  'Balcão',   'Atendimento e pedidos do balcão', 2, false),
+  ('entregas','Entregas', 'Romaneio, motorista e rota', 3, false),
+  ('avisos',  'Avisos',   'Comunicados importantes', 4, true)
 on conflict (id) do update set nome = excluded.nome,
   descricao = excluded.descricao, ordem = excluded.ordem;
+-- somente_adm NÃO é sobrescrito no conflito: o responsável liga/desliga
+-- pelo painel e rodar o schema de novo não desfaz a escolha dele.
 
 -- Quem é da equipe: usuário autenticado COM perfil ativo no chat.
 -- security definer evita recursão de RLS ao consultar chat_perfis.
@@ -217,6 +263,43 @@ as $$
 $$;
 revoke all on function public.chat_perfil_ativo(uuid) from public, anon;
 grant execute on function public.chat_perfil_ativo(uuid) to authenticated;
+
+-- Avisos só leitura p/ equipe quando somente_adm ligado: só responsável/ADM
+-- postam (enquete/encaminhar p/ Avisos idem). Outras salas: equipe ativa.
+create or replace function public.chat_pode_postar_sala(p_sala_id text)
+returns boolean
+language sql stable security definer set search_path = public
+as $$
+  select public.chat_eh_equipe() and (
+    p_sala_id is null
+    or not exists (select 1 from public.chat_salas s
+                   where s.id = p_sala_id and s.somente_adm)
+    or exists (select 1 from public.chat_perfis pf
+               where pf.id = auth.uid() and pf.ativo
+                 and pf.papel in ('responsavel','adm'))
+  );
+$$;
+revoke all on function public.chat_pode_postar_sala(text) from public, anon;
+grant execute on function public.chat_pode_postar_sala(text) to authenticated;
+
+-- Encaminhar sem vazar: só encaminha mensagem que EU posso ver, e o anexo
+-- encaminhado tem que ser o MESMO da origem (não dá p/ apontar p/ arquivo
+-- privado alheio inventando caminho). Texto vai como cópia do que eu vi.
+create or replace function public.chat_encaminhamento_valido(
+  p_origem uuid, p_anexo_path text)
+returns boolean
+language sql stable security definer set search_path = public
+as $$
+  select p_origem is null or exists (
+    select 1 from public.chat_mensagens m
+    where m.id = p_origem and m.apagado_em is null
+      and (m.sala_id is not null or m.autor_id = auth.uid()
+           or m.destinatario_id = auth.uid())
+      and (p_anexo_path is null or p_anexo_path = m.anexo_path)
+  );
+$$;
+revoke all on function public.chat_encaminhamento_valido(uuid, text) from public, anon;
+grant execute on function public.chat_encaminhamento_valido(uuid, text) to authenticated;
 
 -- Pode ler este anexo? Dono da pasta, ou mensagem de sala com esse anexo,
 -- ou mensagem privada com esse anexo em que eu sou autor/destinatário.
@@ -322,7 +405,20 @@ begin
   new.sala_id := old.sala_id;
   new.destinatario_id := old.destinatario_id;
   new.responde_a := old.responde_a;
+  new.encaminhada_de := old.encaminhada_de;
+  new.enquete_opcoes := old.enquete_opcoes;
   new.criado_em := old.criado_em;
+  -- Status operacional: quem muda e quando são do banco, não do cliente.
+  if new.status_operacional is distinct from old.status_operacional then
+    new.status_por := auth.uid();
+    new.status_em := now();
+  else
+    new.status_por := old.status_por;
+    new.status_em := old.status_em;
+  end if;
+  if new.apagado_em is not null then
+    new.status_operacional := old.status_operacional;
+  end if;
   if not public.chat_eh_responsavel() and new.apagado_em is null then
     new.fixado := old.fixado;
     new.fixado_por := old.fixado_por;
@@ -351,6 +447,8 @@ alter table public.chat_mensagens enable row level security;
 alter table public.chat_leituras  enable row level security;
 alter table public.chat_leituras_privadas enable row level security;
 alter table public.chat_reacoes  enable row level security;
+alter table public.chat_enquete_votos enable row level security;
+alter table public.chat_confirmacoes enable row level security;
 
 -- Sem policies para anon. Só remove/recria policies com prefixo chat_,
 -- nunca policies de outros sistemas que dividem o projeto.
@@ -367,6 +465,15 @@ drop policy if exists "chat_responsavel_fixa_mensagem" on public.chat_mensagens;
 drop policy if exists "chat_equipe_le_reacoes" on public.chat_reacoes;
 drop policy if exists "chat_equipe_reage" on public.chat_reacoes;
 drop policy if exists "chat_dono_remove_reacao" on public.chat_reacoes;
+drop policy if exists "chat_responsavel_configura_salas" on public.chat_salas;
+drop policy if exists "chat_equipe_status_mensagem" on public.chat_mensagens;
+drop policy if exists "chat_equipe_le_votos" on public.chat_enquete_votos;
+drop policy if exists "chat_equipe_vota" on public.chat_enquete_votos;
+drop policy if exists "chat_dono_troca_voto" on public.chat_enquete_votos;
+drop policy if exists "chat_dono_remove_voto" on public.chat_enquete_votos;
+drop policy if exists "chat_equipe_le_confirmacoes" on public.chat_confirmacoes;
+drop policy if exists "chat_equipe_confirma" on public.chat_confirmacoes;
+drop policy if exists "chat_dono_remove_confirmacao" on public.chat_confirmacoes;
 drop policy if exists "chat_dono_le_leituras"      on public.chat_leituras;
 drop policy if exists "chat_dono_grava_leituras"   on public.chat_leituras;
 drop policy if exists "chat_dono_atualiza_leituras" on public.chat_leituras;
@@ -415,6 +522,12 @@ create policy "chat_proprio_atualiza_foto" on public.chat_perfis
 create policy "chat_equipe_le_salas" on public.chat_salas
   for select to authenticated using (public.chat_eh_equipe());
 
+-- Ligar/desligar "Avisos só responsável/ADM": só o responsável, pelo painel.
+create policy "chat_responsavel_configura_salas" on public.chat_salas
+  for update to authenticated
+  using (public.chat_eh_responsavel())
+  with check (public.chat_eh_responsavel());
+
 -- Sala: toda a equipe ativa lê. Privado: SÓ autor e destinatário.
 -- (Realtime respeita esta policy: privada não é entregue a terceiro.)
 create policy "chat_equipe_le_mensagens" on public.chat_mensagens
@@ -438,6 +551,10 @@ create policy "chat_equipe_envia_mensagem" on public.chat_mensagens
              and public.chat_perfil_ativo(destinatario_id)))
     and coalesce(fixado, false) = false
     and apagado_em is null and editado_em is null
+    and public.chat_pode_postar_sala(sala_id)
+    and (status_operacional is null or (sala_id is not null and status_operacional = 'pendente'))
+    and status_por is null and status_em is null
+    and public.chat_encaminhamento_valido(encaminhada_de, anexo_path)
     and public.chat_resposta_valida(responde_a, sala_id, destinatario_id)
   );
 
@@ -455,14 +572,55 @@ create policy "chat_responsavel_fixa_mensagem" on public.chat_mensagens
     and (sala_id is not null or autor_id = auth.uid() or destinatario_id = auth.uid()))
   with check (public.chat_eh_responsavel());
 
--- Reação 👍: lê/reage só em mensagem que pode ver (privada idem); remove a sua.
+-- Status operacional: qualquer equipe ativa muda o status de mensagem de
+-- SALA (o trigger trava texto/anexo/fixado p/ quem não é autor/responsável
+-- e grava quem/quando). Privado não tem status operacional.
+create policy "chat_equipe_status_mensagem" on public.chat_mensagens
+  for update to authenticated
+  using (public.chat_eh_equipe() and sala_id is not null and apagado_em is null)
+  with check (public.chat_eh_equipe() and sala_id is not null);
+
+-- Reações 👍👀✅⚠️: lê/reage só em mensagem que pode ver (privada idem).
 create policy "chat_equipe_le_reacoes" on public.chat_reacoes
   for select to authenticated using (public.chat_pode_ver_mensagem(mensagem_id));
 
 create policy "chat_equipe_reage" on public.chat_reacoes
   for insert to authenticated
-  with check (usuario_id = auth.uid() and emoji = '👍'
+  with check (usuario_id = auth.uid() and emoji in ('👍','👀','✅','⚠️')
     and public.chat_pode_ver_mensagem(mensagem_id));
+
+-- Enquete: lê/vota só quem pode ver a mensagem (privada idem); voto é o seu.
+create policy "chat_equipe_le_votos" on public.chat_enquete_votos
+  for select to authenticated using (public.chat_pode_ver_mensagem(mensagem_id));
+create policy "chat_equipe_vota" on public.chat_enquete_votos
+  for insert to authenticated
+  with check (usuario_id = auth.uid()
+    and public.chat_pode_ver_mensagem(mensagem_id)
+    and exists (select 1 from public.chat_mensagens m
+                where m.id = mensagem_id and m.enquete_opcoes is not null
+                  and opcao < jsonb_array_length(m.enquete_opcoes)));
+create policy "chat_dono_troca_voto" on public.chat_enquete_votos
+  for update to authenticated
+  using (usuario_id = auth.uid() and public.chat_pode_ver_mensagem(mensagem_id))
+  with check (usuario_id = auth.uid()
+    and exists (select 1 from public.chat_mensagens m
+                where m.id = mensagem_id and m.enquete_opcoes is not null
+                  and opcao < jsonb_array_length(m.enquete_opcoes)));
+create policy "chat_dono_remove_voto" on public.chat_enquete_votos
+  for delete to authenticated using (usuario_id = auth.uid());
+
+-- "Li e entendi": confirma só aviso FIXADO que pode ver; lê quem confirmou
+-- só quem pode ver a mensagem (privado fixado não vaza p/ sala).
+create policy "chat_equipe_le_confirmacoes" on public.chat_confirmacoes
+  for select to authenticated using (public.chat_pode_ver_mensagem(mensagem_id));
+create policy "chat_equipe_confirma" on public.chat_confirmacoes
+  for insert to authenticated
+  with check (usuario_id = auth.uid()
+    and public.chat_pode_ver_mensagem(mensagem_id)
+    and exists (select 1 from public.chat_mensagens m
+                where m.id = mensagem_id and m.fixado and m.apagado_em is null));
+create policy "chat_dono_remove_confirmacao" on public.chat_confirmacoes
+  for delete to authenticated using (usuario_id = auth.uid());
 
 create policy "chat_dono_remove_reacao" on public.chat_reacoes
   for delete to authenticated using (usuario_id = auth.uid());
@@ -579,7 +737,7 @@ create policy "chat_ligacao_envia" on realtime.messages
 do $$
 declare t text;
 begin
-  foreach t in array array['chat_mensagens','chat_reacoes','chat_perfis','chat_leituras','chat_leituras_privadas'] loop
+  foreach t in array array['chat_mensagens','chat_reacoes','chat_perfis','chat_leituras','chat_leituras_privadas','chat_salas','chat_enquete_votos','chat_confirmacoes'] loop
     if not exists (
       select 1 from pg_publication_tables
       where pubname = 'supabase_realtime'
@@ -655,6 +813,22 @@ from public.chat_mensagens m
 where m.anexo_path is not null and m.apagado_em is null
 group by mes;
 
+-- Tempo médio de resolução por sala/dia (status resolvido - criação).
+create or replace view public.chat_kpi_resolucao
+with (security_invoker = true) as
+select
+  m.sala_id,
+  (m.criado_em at time zone 'America/Sao_Paulo')::date as dia,
+  count(*) filter (where m.status_operacional='resolvido') as resolvidas,
+  count(*) filter (where m.status_operacional in ('pendente','andamento')) as abertas,
+  round(avg(extract(epoch from (m.status_em - m.criado_em))/60.0)
+    filter (where m.status_operacional='resolvido'), 1) as minutos_medio_resolucao
+from public.chat_mensagens m
+where m.sala_id is not null and m.apagado_em is null
+  and m.status_operacional is not null
+group by m.sala_id, dia;
+
+revoke all on public.chat_kpi_resolucao from public, anon, authenticated;
 revoke all on public.chat_kpi_volume_sala_hora from public, anon, authenticated;
 revoke all on public.chat_kpi_leitura_avisos from public, anon, authenticated;
 revoke all on public.chat_kpi_storage_mensal from public, anon, authenticated;

@@ -166,3 +166,25 @@ button,input{font:inherit}.primary{background:#fece2e;color:#2b2d56;border:0;bor
 .pill.conexao-offline{background:#fee2e2;color:#991b1b}
 .pill.conexao-offline .dot{background:#ef4444}
 @media(max-width:760px){.chat header{padding:14px 16px}.chat h1{font-size:20px}.mensagens{padding:16px}.composer{margin:0 12px 12px}.novas-btn{right:12px;bottom:12px}}
+
+/* Operação: status, menção, atalhos, enquete, pendências */
+.status-badge{display:inline-flex;gap:5px;align-items:center;border-radius:999px;padding:4px 10px;font-size:13px;font-weight:800;margin-top:8px}
+.status-pendente{background:#ffedd5;color:#9a3412}.status-andamento{background:#dbeafe;color:#1e40af}.status-resolvido{background:#dcfce7;color:#166534}
+.mencao{background:#fece2e;color:#2b2d56;border-radius:6px;padding:0 4px;font-weight:800}
+.encaminhada{color:#667;font-size:13px;font-style:italic;margin-top:6px}
+.somente-bar{margin:14px 22px 0;background:#eef2f8;border:1px solid #c9d4ea;border-radius:12px;padding:10px 14px;font-weight:700}
+.somente-bar[hidden]{display:none}
+.composer-campo{position:relative;flex:1;display:flex;min-width:0}
+.sugestoes{position:absolute;left:0;right:0;bottom:calc(100% + 10px);background:#fff;border:1px solid #d7deeb;border-radius:14px;box-shadow:0 14px 36px #2b2d5633;padding:6px;display:grid;z-index:20;max-height:260px;overflow:auto}
+.sugestoes[hidden]{display:none}
+.sugestao{border:0;background:#fff;text-align:left;border-radius:10px;padding:10px;cursor:pointer}
+.sugestao:hover{background:#fff3bf}.sugestao small{display:block;color:#667}
+.enquete{margin-top:10px;display:grid;gap:7px}
+.enquete-opcao{border:1px solid #d7deeb;background:#f6f8fc;border-radius:12px;padding:10px;text-align:left;cursor:pointer;position:relative;overflow:hidden}
+.enquete-opcao.meu-voto{border-color:#e3b800;background:#fff8db;font-weight:800}
+.enquete-barra{position:absolute;inset:0 auto 0 0;background:#fece2e55}
+.enquete-opcao span{position:relative}
+.pendencia-item{width:100%;text-align:left;border:1px solid #e2e8f5;background:#fff;border-radius:14px;padding:12px;cursor:pointer}
+.pendencia-item small{display:block;color:#667;margin-top:4px}
+.confirmacao-info{font-size:13px;color:#445;font-weight:700}
+@media(max-width:760px){.somente-bar{margin:10px 12px 0}}

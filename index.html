@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Chat Interno da Loja</title>
-<link rel="stylesheet" href="style.css?v=9">
+<link rel="stylesheet" href="style.css?v=10">
 <link rel="manifest" href="manifest.webmanifest">
 <meta name="theme-color" content="#2b2d56">
 <link rel="icon" href="f2e30d26-f081-4435-a977-0d5b37a580ae.png">
@@ -66,6 +66,7 @@
     <nav id="equipe" aria-label="Equipe ativa, conversa privada"></nav>
     <h2>ONLINE (<span id="onlineCount">0</span>)</h2>
     <ul id="onlineList" class="online"></ul>
+    <button id="pendenciasBtn" class="ghost" type="button">📋 Pendências de hoje</button>
     <button id="avisoBtn" class="ghost" type="button" aria-pressed="false">🔕 Avisos desligados</button>
     <button id="fotoBtn" class="ghost" type="button">📷 Minha foto</button>
     <button id="painelBtn" class="ghost" type="button" hidden>⚙️ Painel da equipe</button>
@@ -81,6 +82,7 @@
       <span class="header-acoes"><button id="ligarBtn" class="ligar-btn" type="button" hidden title="Ligar (só áudio) para esta pessoa" aria-label="Ligar, só áudio">📞 Ligar</button><span id="conexaoPill" class="pill conexao-online"><i class="dot"></i> online</span></span>
     </header>
     <div id="fixadoBar" class="fixado-bar" hidden></div>
+    <div id="somenteLeituraBar" class="somente-bar" hidden>🔒 Avisos só leitura: só responsável/ADM postam aqui.</div>
     <div id="digitandoBar" class="digitando-bar" hidden aria-live="polite"></div>
     <div class="mensagens-wrap">
       <div id="mensagens" class="mensagens" aria-live="polite"></div>
@@ -106,7 +108,8 @@
       <button id="anexoBtn" class="clip" type="button" title="Anexar foto, PDF, áudio ou arquivo (até 10 MB)" aria-label="Anexar arquivo">📎</button>
       <input id="anexoInput" type="file" hidden
         accept="application/pdf,image/jpeg,image/png,image/webp,image/gif,text/plain,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.openxmlformats-officedocument.wordprocessingml.document,audio/webm,audio/ogg,audio/mp4,audio/mpeg,.webm,.ogg,.oga,.m4a,.mp3">
-      <input id="texto" maxlength="2000" placeholder="Digite uma mensagem para a loja..." autocomplete="off">
+      <span class="composer-campo"><span id="sugestoes" class="sugestoes" hidden></span><input id="texto" maxlength="2000" placeholder="Mensagem... @ menciona, / atalho" autocomplete="off"></span>
+      <button id="enqueteBtn" class="clip" type="button" title="Criar enquete rápida" aria-label="Criar enquete">📊</button>
       <button id="audioBtn" class="clip mic" type="button" title="Gravar áudio" aria-label="Gravar áudio">🎤</button>
       <button id="enviarBtn" class="primary" type="submit">Enviar ➤</button>
     </form>
@@ -137,6 +140,16 @@
     <div id="painelLista" class="painel-lista"></div>
   </div>
 </section>
-<script type="module" src="js/app.js?v=9"></script>
+<section id="encaminharView" class="painel-wrap" hidden aria-label="Encaminhar mensagem">
+  <div class="painel-card"><header><div><h1>↪ Encaminhar para</h1><p id="encaminharInfo"></p></div>
+  <button id="encaminharFechar" class="secondary" type="button">Fechar</button></header>
+  <div id="encaminharLista" class="painel-lista"></div></div>
+</section>
+<section id="pendenciasView" class="painel-wrap" hidden aria-label="Pendências de hoje">
+  <div class="painel-card"><header><div><h1>📋 Pendências de hoje</h1><p>Só pendente/em andamento nas salas. Toque para abrir a sala.</p></div>
+  <button id="pendenciasFechar" class="secondary" type="button">Fechar</button></header>
+  <div id="pendenciasLista" class="painel-lista"></div></div>
+</section>
+<script type="module" src="js/app.js?v=10"></script>
 </body>
 </html>
