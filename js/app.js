@@ -1,0 +1,432 @@
+import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
+import { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY } from './config.js';
+import { SALAS, emailDoNome, validarMensagem, contarNaoLidas, horaCurta,
+  validarAnexo, formatarTamanho, caminhoAnexo, validarCadastro, perfilPendente } from './utils.js';
+
+const $ = id => document.getElementById(id);
+const demo = new URLSearchParams(location.search).has('demo');
+const configurado = Boolean(SUPABASE_URL && SUPABASE_PUBLISHABLE_KEY);
+const supabase = configurado ? createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY) : null;
+
+let eu = null;              // { id, nome }
+let salaAtual = 'geral';
+let mensagens = [];         // últimas mensagens de todas as salas (p/ não lidas)
+let leituras = {};          // sala_id -> ISO
+let perfis = new Map();     // id -> nome
+let canal = null;
+let anexoPendente = null;   // File escolhido, aguardando enviar
+let modoAuth = 'entrar';    // 'entrar' | 'criar'
+let usuarioPendente = null; // user Auth aguardando liberação (sem acesso ao chat)
+
+const DEMO_MSGS = [
+  ['Carlos', 'Pedido 126190 saiu para entrega, bairro Água Fria.', '15:42'],
+  ['Ana', 'Romaneio da tarde já impresso. Falta só conferir o pedido 126192.', '15:44'],
+  ['Ewerton', 'Beleza! Já compartilhei o PDF da folha no WhatsApp do motorista.', '15:46'],
+  ['Pedro', 'Cliente do pedido 126192 ligou pedindo para entregar depois das 16h.', '15:48'],
+  ['Carlos', 'Anotado aqui na sala Entregas também, para não perder.', '15:49'],
+];
+
+function mostrarApp() {
+  $('loginView').hidden = true;
+  $('pendenteView').hidden = true;
+  $('appView').hidden = false;
+  $('meNome').textContent = eu.nome;
+  $('meAvatar').textContent = eu.nome.slice(0, 1).toUpperCase();
+  desenharSalas();
+}
+
+// Conta criada mas ainda não liberada: NÃO carrega mensagens/anexos nem
+// assina Realtime. O RLS também barra no banco (só perfil ativo lê/escreve).
+function mostrarPendente(user, nome) {
+  usuarioPendente = user;
+  eu = null;
+  $('loginView').hidden = true;
+  $('appView').hidden = true;
+  $('pendenteView').hidden = false;
+  $('pendenteNome').textContent = nome || 'equipe';
+  $('pendenteErro').textContent = '';
+}
+
+function mostrarLogin() {
+  usuarioPendente = null;
+  $('pendenteView').hidden = true;
+  $('appView').hidden = true;
+  $('loginView').hidden = false;
+}
+
+function desenharSalas(naoLidas = {}) {
+  const nav = $('salas');
+  nav.replaceChildren();
+  for (const sala of SALAS) {
+    const b = document.createElement('button');
+    b.className = 'sala' + (sala.id === salaAtual ? ' ativa' : '');
+    const nome = document.createElement('span');
+    nome.textContent = `# ${sala.nome}`;
+    b.append(nome);
+    const n = naoLidas[sala.id] || 0;
+    if (n > 0 && sala.id !== salaAtual) {
+      const badge = document.createElement('span');
+      badge.className = 'badge';
+      badge.textContent = n > 99 ? '99+' : String(n);
+      b.append(badge);
+    }
+    b.onclick = () => trocarSala(sala.id);
+    nav.append(b);
+  }
+  const sala = SALAS.find(s => s.id === salaAtual);
+  $('salaTitulo').textContent = `# Sala ${sala.nome}`;
+}
+
+function desenharMensagens() {
+  const box = $('mensagens');
+  box.replaceChildren();
+  for (const m of mensagens.filter(m => m.sala_id === salaAtual)) {
+    const div = document.createElement('article');
+    div.className = 'msg' + (m.autor_id === eu.id ? ' minha' : '');
+    const top = document.createElement('div'); top.className = 'top';
+    const autor = document.createElement('strong');
+    autor.textContent = perfis.get(m.autor_id) || m.autor_nome || 'Equipe';
+    const hora = document.createElement('time');
+    hora.textContent = m.hora || horaCurta(m.criado_em);
+    const p = document.createElement('p');
+    p.textContent = m.texto; // textContent = sem XSS
+    top.append(autor, hora);
+    div.append(top);
+    if (m.texto) div.append(p);
+    if (m.anexo_nome) div.append(cartaoAnexo(m));
+    box.append(div);
+  }
+  box.scrollTop = box.scrollHeight;
+}
+
+
+function iconeAnexo(tipo) {
+  if (String(tipo).startsWith('image/')) return '🖼️';
+  if (tipo === 'application/pdf') return '📄';
+  return '📎';
+}
+
+function cartaoAnexo(m) {
+  const card = document.createElement('div'); card.className = 'anexo-card';
+  const icone = document.createElement('span'); icone.textContent = iconeAnexo(m.anexo_tipo);
+  const info = document.createElement('div'); info.className = 'info';
+  const nome = document.createElement('strong'); nome.textContent = m.anexo_nome;
+  const meta = document.createElement('small');
+  meta.textContent = formatarTamanho(m.anexo_tamanho);
+  info.append(nome, meta);
+  const btn = document.createElement('button'); btn.type = 'button';
+  btn.textContent = String(m.anexo_tipo).startsWith('image/') ? 'Ver foto' : 'Abrir';
+  btn.onclick = () => abrirAnexo(m, btn, card);
+  card.append(icone, info, btn);
+  return card;
+}
+
+// Anexo é privado: só abre com link assinado temporário (5 min), gerado na hora.
+async function abrirAnexo(m, btn, card) {
+  if (m.anexo_url_local) { window.open(m.anexo_url_local, '_blank', 'noopener'); return; }
+  if (!supabase || !m.anexo_path) return;
+  btn.disabled = true; btn.textContent = 'Abrindo...';
+  const { data, error } = await supabase.storage
+    .from('chat-anexos').createSignedUrl(m.anexo_path, 300);
+  btn.disabled = false;
+  btn.textContent = String(m.anexo_tipo).startsWith('image/') ? 'Ver foto' : 'Abrir';
+  if (error || !data?.signedUrl) { alert('Não foi possível abrir o anexo. Tente de novo.'); return; }
+  if (String(m.anexo_tipo).startsWith('image/') && !card.querySelector('img')) {
+    const img = document.createElement('img');
+    img.className = 'anexo-thumb'; img.alt = m.anexo_nome; img.src = data.signedUrl;
+    card.after(img);
+  } else {
+    window.open(data.signedUrl, '_blank', 'noopener');
+  }
+}
+
+function limparAnexoPendente() {
+  anexoPendente = null;
+  $('anexoInput').value = '';
+  $('anexoPreview').hidden = true;
+  $('anexoInfo').textContent = '';
+}
+
+function atualizarNaoLidas() {
+  desenharSalas(contarNaoLidas(mensagens, leituras, eu.id));
+}
+
+async function marcarLida(salaId) {
+  leituras[salaId] = new Date().toISOString();
+  atualizarNaoLidas();
+  if (supabase && eu) {
+    await supabase.from('chat_leituras').upsert(
+      { usuario_id: eu.id, sala_id: salaId, ultima_leitura_em: leituras[salaId] },
+      { onConflict: 'usuario_id,sala_id' });
+  }
+}
+
+async function trocarSala(salaId) {
+  salaAtual = salaId;
+  desenharSalas();
+  desenharMensagens();
+  await marcarLida(salaId);
+}
+
+async function carregarTudo() {
+  const [{ data: msgs, error }, { data: listaPerfis }, { data: listaLeituras }] = await Promise.all([
+    supabase.from('chat_mensagens').select('*').order('criado_em', { ascending: false }).limit(400),
+    supabase.from('chat_perfis').select('id,nome').eq('ativo', true),
+    supabase.from('chat_leituras').select('*').eq('usuario_id', eu.id),
+  ]);
+  if (error) throw error;
+  mensagens = (msgs || []).reverse();
+  perfis = new Map((listaPerfis || []).map(p => [p.id, p.nome]));
+  leituras = Object.fromEntries((listaLeituras || []).map(l => [l.sala_id, l.ultima_leitura_em]));
+}
+
+function assinarRealtime() {
+  canal = supabase.channel('chat-loja', { config: { presence: { key: eu.id } } })
+    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'chat_mensagens' }, ({ new: m }) => {
+      if (mensagens.some(x => x.id === m.id)) return;
+      mensagens.push(m);
+      if (m.sala_id === salaAtual) { desenharMensagens(); marcarLida(salaAtual); }
+      else atualizarNaoLidas();
+    })
+    .on('presence', { event: 'sync' }, () => {
+      const estado = canal.presenceState();
+      const nomes = Object.values(estado).flat().map(p => p.nome).filter(Boolean);
+      const unicos = [...new Set(nomes)];
+      $('onlineCount').textContent = String(unicos.length);
+      const ul = $('onlineList');
+      ul.replaceChildren(...unicos.map(nome => {
+        const li = document.createElement('li');
+        li.innerHTML = '<i class="dot"></i> ';
+        li.append(document.createTextNode(nome));
+        return li;
+      }));
+    })
+    .subscribe(async status => {
+      if (status === 'SUBSCRIBED') await canal.track({ nome: eu.nome });
+    });
+}
+
+async function buscarOuCriarPerfilPendente(user) {
+  const { data: perfil, error } = await supabase
+    .from('chat_perfis').select('id,nome,ativo').eq('id', user.id).maybeSingle();
+  if (error) throw error;
+  if (perfil) return perfil;
+  // Recuperação: conta do chat (@chat.loja.local) sem perfil — ex.: o insert
+  // do cadastro falhou. Cria pendente; a policy só aceita ativo=false/vendedor.
+  if (!String(user.email || '').endsWith('@chat.loja.local')) return null;
+  const nome = user.user_metadata?.nome
+    || String(user.email).split('@')[0].replace(/\./g, ' ');
+  const { data: criado, error: erroInsert } = await supabase
+    .from('chat_perfis')
+    .insert({ id: user.id, ...perfilPendente(nome) })
+    .select('id,nome,ativo').single();
+  if (erroInsert) throw erroInsert;
+  return criado;
+}
+
+async function entrarComSessao(user) {
+  const perfil = await buscarOuCriarPerfilPendente(user);
+  if (!perfil) {
+    await supabase.auth.signOut();
+    throw new Error('Usuário sem perfil da equipe. Crie a conta na aba Criar conta.');
+  }
+  if (!perfil.ativo) { mostrarPendente(user, perfil.nome); return; }
+  usuarioPendente = null;
+  eu = { id: perfil.id, nome: perfil.nome };
+  await carregarTudo();
+  mostrarApp();
+  desenharMensagens();
+  atualizarNaoLidas();
+  assinarRealtime();
+  await marcarLida(salaAtual);
+}
+
+function iniciarDemo() {
+  eu = { id: 'demo-ewerton', nome: 'Ewerton' };
+  mensagens = DEMO_MSGS.map(([nome, texto, hora], i) => ({
+    id: `demo-${i}`, sala_id: 'geral', autor_id: nome === 'Ewerton' ? eu.id : `demo-${nome}`,
+    autor_nome: nome, texto, hora, criado_em: new Date().toISOString(),
+  }));
+  mostrarApp();
+  $('salaSub').textContent = 'MODO DEMO — dados fictícios, nada é salvo';
+  $('onlineCount').textContent = '4';
+  $('onlineList').replaceChildren(...['Ewerton', 'Carlos', 'Ana', 'Pedro'].map(nome => {
+    const li = document.createElement('li');
+    li.innerHTML = '<i class="dot"></i> ';
+    li.append(document.createTextNode(nome));
+    return li;
+  }));
+  mensagens.push({ id: 'demo-anexo', sala_id: 'geral', autor_id: 'demo-Ana', autor_nome: 'Ana',
+    texto: 'Segue a foto do romaneio assinado.', hora: '15:50', criado_em: new Date().toISOString(),
+    anexo_nome: 'romaneio-assinado.jpg', anexo_tipo: 'image/jpeg', anexo_tamanho: 482000 });
+  desenharSalas({ balcao: 2, avisos: 1 });
+  desenharMensagens();
+}
+
+function trocarModoAuth(modo) {
+  modoAuth = modo;
+  const criar = modo === 'criar';
+  $('abaEntrar').classList.toggle('ativa', !criar);
+  $('abaCriar').classList.toggle('ativa', criar);
+  $('abaEntrar').setAttribute('aria-selected', String(!criar));
+  $('abaCriar').setAttribute('aria-selected', String(criar));
+  $('loginTitulo').textContent = criar ? 'Criar conta' : 'Entrar';
+  $('loginSub').textContent = criar
+    ? 'Só nome e senha. Depois o responsável libera seu acesso.'
+    : 'Só a equipe entra, cada um com sua senha.';
+  $('loginBtn').textContent = criar ? 'Criar conta' : 'Entrar';
+  $('loginSenha').autocomplete = criar ? 'new-password' : 'current-password';
+  $('loginErro').textContent = '';
+}
+$('abaEntrar').addEventListener('click', () => trocarModoAuth('entrar'));
+$('abaCriar').addEventListener('click', () => trocarModoAuth('criar'));
+
+async function criarConta() {
+  const v = validarCadastro($('loginNome').value, $('loginSenha').value);
+  if (!v.ok) { $('loginErro').textContent = v.erro; return; }
+  const { data, error } = await supabase.auth.signUp({
+    email: v.email,
+    password: $('loginSenha').value,
+    options: { data: { nome: v.nome } },
+  });
+  if (error) {
+    $('loginErro').textContent = /already|registered|exists/i.test(error.message || '')
+      ? 'Já existe conta com esse nome. Use a aba Entrar.'
+      : 'Não foi possível criar a conta. Confira nome/senha e tente de novo.';
+    return;
+  }
+  // Com confirmação de e-mail ligada o Supabase não devolve sessão e o
+  // e-mail interno não recebe mensagem: o README manda desligar Confirm email.
+  if (!data.session || !data.user) {
+    $('loginErro').textContent = 'Conta criada, mas sem sessão: o responsável precisa '
+      + 'desligar a confirmação de e-mail no Supabase (ver README) e liberar seu perfil.';
+    return;
+  }
+  if (Array.isArray(data.user.identities) && data.user.identities.length === 0) {
+    $('loginErro').textContent = 'Já existe conta com esse nome. Use a aba Entrar.';
+    return;
+  }
+  const { error: erroPerfil } = await supabase.from('chat_perfis')
+    .insert({ id: data.user.id, ...perfilPendente(v.nome) });
+  if (erroPerfil && erroPerfil.code !== '23505') throw erroPerfil;
+  mostrarPendente(data.user, v.nome);
+}
+
+$('loginForm').addEventListener('submit', async ev => {
+  ev.preventDefault();
+  $('loginErro').textContent = '';
+  if (!configurado) { $('setupAviso').hidden = false; return; }
+  $('loginBtn').disabled = true;
+  try {
+    if (modoAuth === 'criar') { await criarConta(); return; }
+    const email = emailDoNome($('loginNome').value);
+    const { data, error } = await supabase.auth.signInWithPassword({
+      email, password: $('loginSenha').value,
+    });
+    if (error) { $('loginErro').textContent = 'Nome ou senha não conferem.'; return; }
+    await entrarComSessao(data.user);
+  } catch (e) {
+    $('loginErro').textContent = e.message || 'Não foi possível entrar. Tente de novo.';
+  } finally {
+    $('loginBtn').disabled = false;
+  }
+});
+
+$('pendenteVerificar').addEventListener('click', async () => {
+  if (!supabase || !usuarioPendente) { mostrarLogin(); return; }
+  $('pendenteErro').textContent = '';
+  $('pendenteVerificar').disabled = true;
+  try {
+    await entrarComSessao(usuarioPendente);
+    if (usuarioPendente) {
+      $('pendenteErro').textContent = 'Ainda aguardando liberação do responsável.';
+    }
+  } catch {
+    $('pendenteErro').textContent = 'Não foi possível verificar. Confira a conexão.';
+  } finally {
+    $('pendenteVerificar').disabled = false;
+  }
+});
+
+$('pendenteSair').addEventListener('click', async () => {
+  if (supabase) await supabase.auth.signOut();
+  mostrarLogin();
+});
+
+$('anexoBtn').addEventListener('click', () => $('anexoInput').click());
+
+$('anexoInput').addEventListener('change', () => {
+  const arquivo = $('anexoInput').files?.[0];
+  if (!arquivo) return;
+  const v = validarAnexo(arquivo);
+  if (!v.ok) { alert(v.erro); limparAnexoPendente(); return; }
+  anexoPendente = arquivo;
+  $('anexoInfo').textContent = `${v.nome} · ${formatarTamanho(v.tamanho)}`;
+  $('anexoPreview').hidden = false;
+  $('texto').focus();
+});
+
+$('anexoRemover').addEventListener('click', limparAnexoPendente);
+
+$('enviarForm').addEventListener('submit', async ev => {
+  ev.preventDefault();
+  const textoDigitado = $('texto').value.trim();
+  const v = textoDigitado ? validarMensagem(textoDigitado) : { ok: true, texto: '' };
+  if (!v.ok) { alert(v.erro); return; }
+  if (!v.texto && !anexoPendente) return;
+  const arquivo = anexoPendente;
+  $('texto').value = '';
+  limparAnexoPendente();
+
+  if (demo) {
+    mensagens.push({ id: crypto.randomUUID(), sala_id: salaAtual, autor_id: eu.id,
+      autor_nome: eu.nome, texto: v.texto, criado_em: new Date().toISOString(),
+      ...(arquivo ? { anexo_nome: arquivo.name, anexo_tipo: arquivo.type,
+        anexo_tamanho: arquivo.size, anexo_url_local: URL.createObjectURL(arquivo) } : {}) });
+    desenharMensagens();
+    return;
+  }
+
+  $('enviarBtn').disabled = true;
+  $('enviarBtn').textContent = arquivo ? 'Enviando anexo...' : 'Enviar ➤';
+  let caminho = null;
+  try {
+    let anexo = {};
+    if (arquivo) {
+      caminho = caminhoAnexo(eu.id, crypto.randomUUID(), arquivo.name);
+      const { error: erroUpload } = await supabase.storage
+        .from('chat-anexos')
+        .upload(caminho, arquivo, { contentType: arquivo.type, upsert: false });
+      if (erroUpload) throw erroUpload;
+      anexo = { anexo_path: caminho, anexo_nome: arquivo.name,
+        anexo_tipo: arquivo.type, anexo_tamanho: arquivo.size };
+    }
+    const { error } = await supabase.from('chat_mensagens')
+      .insert({ sala_id: salaAtual, autor_id: eu.id, texto: v.texto || null, ...anexo });
+    if (error) throw error;
+    // a mensagem aparece pelo Realtime
+  } catch {
+    // Se a mensagem não gravou, apaga o arquivo para não ficar órfão no bucket.
+    if (caminho) await supabase.storage.from('chat-anexos').remove([caminho]);
+    alert('Não foi possível enviar. Confira a conexão e tente de novo.');
+    if (v.texto) $('texto').value = v.texto;
+  } finally {
+    $('enviarBtn').disabled = false;
+    $('enviarBtn').textContent = 'Enviar ➤';
+  }
+});
+
+$('sairBtn').addEventListener('click', async () => {
+  if (canal) await supabase.removeChannel(canal);
+  if (supabase) await supabase.auth.signOut();
+  location.reload();
+});
+
+if (demo) iniciarDemo();
+else if (!configurado) $('setupAviso').hidden = false;
+else {
+  const { data } = await supabase.auth.getSession();
+  if (data.session?.user) {
+    try { await entrarComSessao(data.session.user); } catch { /* fica no login */ }
+  }
+}

@@ -1,0 +1,115 @@
+export const SALAS = [
+  { id: 'geral', nome: 'Geral' },
+  { id: 'balcao', nome: 'Balcão' },
+  { id: 'entregas', nome: 'Entregas' },
+  { id: 'avisos', nome: 'Avisos' },
+];
+
+export function slugNome(nome) {
+  return String(nome || '')
+    .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase().trim().replace(/[^a-z0-9]+/g, '.').replace(/^\.|\.$/g, '');
+}
+
+export function emailDoNome(nome) {
+  const slug = slugNome(nome);
+  return slug ? `${slug}@chat.loja.local` : '';
+}
+
+export function validarMensagem(texto) {
+  const limpo = String(texto || '').trim();
+  if (!limpo) return { ok: false, erro: 'Mensagem vazia.' };
+  if (limpo.length > 2000) return { ok: false, erro: 'Mensagem passou de 2000 caracteres.' };
+  return { ok: true, texto: limpo };
+}
+
+export function contarNaoLidas(mensagens, leituras, meuId) {
+  const contagem = Object.fromEntries(SALAS.map(s => [s.id, 0]));
+  for (const m of mensagens || []) {
+    if (m.autor_id === meuId) continue;
+    const desde = leituras?.[m.sala_id];
+    if (!desde || new Date(m.criado_em) > new Date(desde)) {
+      if (m.sala_id in contagem) contagem[m.sala_id] += 1;
+    }
+  }
+  return contagem;
+}
+
+export function horaCurta(iso) {
+  const d = new Date(iso);
+  return Number.isNaN(d) ? '' : d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+}
+
+export const ANEXO_MAX_BYTES = 10 * 1024 * 1024; // 10 MB
+export const ANEXO_TIPOS = {
+  'application/pdf': ['pdf'],
+  'image/jpeg': ['jpg', 'jpeg'],
+  'image/png': ['png'],
+  'image/webp': ['webp'],
+  'image/gif': ['gif'],
+  'text/plain': ['txt'],
+  'text/csv': ['csv'],
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': ['xlsx'],
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document': ['docx'],
+};
+export const ANEXO_ACCEPT = Object.keys(ANEXO_TIPOS).join(',');
+
+export function extensaoArquivo(nome) {
+  const m = String(nome || '').toLowerCase().match(/\.([a-z0-9]+)$/);
+  return m ? m[1] : '';
+}
+
+export function validarAnexo(arquivo) {
+  if (!arquivo) return { ok: false, erro: 'Nenhum arquivo escolhido.' };
+  const nome = String(arquivo.name || '').trim();
+  const tamanho = Number(arquivo.size || 0);
+  const tipo = String(arquivo.type || '').toLowerCase();
+  if (!nome) return { ok: false, erro: 'Arquivo sem nome.' };
+  if (!tamanho || tamanho < 0) return { ok: false, erro: 'Arquivo vazio.' };
+  if (tamanho > ANEXO_MAX_BYTES) return { ok: false, erro: 'Arquivo passou de 10 MB.' };
+  const extensoes = ANEXO_TIPOS[tipo];
+  if (!extensoes) return { ok: false, erro: 'Tipo não permitido. Envie foto, PDF, TXT, CSV, XLSX ou DOCX.' };
+  if (!extensoes.includes(extensaoArquivo(nome))) {
+    return { ok: false, erro: 'A extensão não combina com o tipo do arquivo.' };
+  }
+  return { ok: true, nome, tamanho, tipo };
+}
+
+export function formatarTamanho(bytes) {
+  const n = Number(bytes || 0);
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1).replace('.', ',')} KB`;
+  return `${(n / (1024 * 1024)).toFixed(1).replace('.', ',')} MB`;
+}
+
+export function nomeSeguroArquivo(nome) {
+  const ext = extensaoArquivo(nome);
+  const base = String(nome || 'arquivo').replace(/\.[^.]*$/, '')
+    .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60) || 'arquivo';
+  return ext ? `${base}.${ext}` : base;
+}
+
+// Caminho dentro do bucket privado: pasta do próprio usuário (a policy exige isso).
+export function caminhoAnexo(usuarioId, uuid, nome) {
+  return `${usuarioId}/${uuid}-${nomeSeguroArquivo(nome)}`;
+}
+
+// Cadastro na hora: só nome + senha. O e-mail interno é gerado do nome e o
+// perfil nasce PENDENTE (ativo=false); quem libera é o responsável.
+export function validarCadastro(nome, senha) {
+  const nomeLimpo = String(nome || '').trim().replace(/\s+/g, ' ');
+  if (nomeLimpo.length < 2 || nomeLimpo.length > 60) {
+    return { ok: false, erro: 'Digite seu nome (de 2 a 60 caracteres).' };
+  }
+  const email = emailDoNome(nomeLimpo);
+  if (!email) return { ok: false, erro: 'Nome inválido para criar a conta.' };
+  if (String(senha || '').length < 8) {
+    return { ok: false, erro: 'Crie uma senha com pelo menos 8 caracteres.' };
+  }
+  return { ok: true, nome: nomeLimpo, email };
+}
+
+export function perfilPendente(nome) {
+  return { nome: String(nome || '').trim(), papel: 'vendedor', ativo: false };
+}

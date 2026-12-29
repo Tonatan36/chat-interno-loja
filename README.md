@@ -1,0 +1,117 @@
+# Chat Interno da Loja
+
+Chat separado para a equipe: login por vendedor (ou **Criar conta** na hora,
+só nome + senha, com liberação do responsável), salas **Geral / Balcão / Entregas / Avisos**,
+mensagens em tempo real, **anexo de foto/PDF/arquivo**, quem está online e bolinha de não lidas. Abre no PC e no celular
+pelo navegador. Nada automático para cliente.
+
+**Estado:** preparado localmente, **não publicado** e sem Supabase conectado.
+Para ver a tela sem ativar nada: sirva a pasta (`python3 -m http.server`) e abra
+`http://localhost:8000/?demo=1` (dados fictícios, nada é salvo).
+
+## Ativação (passo a passo)
+
+### 1. Supabase existente (sem projeto novo)
+1. Abra o projeto Supabase que você **já tem** (o mesmo do romaneio/CRM).
+   Não precisa criar projeto novo nem pagar plano.
+2. SQL Editor → cole e rode `supabase/schema.sql` inteiro.
+   Ele cria **somente** objetos com prefixo `chat_`: `chat_perfis`,
+   `chat_salas`, `chat_mensagens`, `chat_leituras`, função `chat_eh_equipe()`,
+   policies `chat_...`, Realtime de `chat_mensagens` e o bucket **privado**
+   `chat-anexos` (anexos até 10 MB). Não apaga nem altera tabelas existentes
+   (romaneio/CRM/clientes) e rodar de novo é seguro.
+   Confira em Storage que `chat-anexos` existe e está **Private** (não público).
+3. Authentication → Providers → **Email**: deixe o provedor ligado, o
+   cadastro (**Allow new users to sign up**) **ligado** e **Confirm email
+   desligado**. É o que permite criar conta na tela só com nome + senha:
+   o site gera `nome@chat.loja.local` (nome composto vira
+   `joao.pedro@chat.loja.local`, sem acento) e esse e-mail interno não
+   recebe mensagem de confirmação.
+4. Cada vendedor abre o chat → aba **Criar conta** → nome + senha (mínimo
+   8 caracteres). A conta nasce **pendente** (`ativo=false`) e cai na tela
+   "Aguardando liberação do responsável", sem ver mensagens nem anexos.
+5. O responsável confere **pessoalmente** quem é e ativa: Table Editor →
+   `chat_perfis` → linha da pessoa → `ativo = true`, ou no SQL Editor
+   (comandos prontos no fim do `schema.sql`). O primeiro responsável cria
+   a própria conta na tela e roda uma vez o `update` que ativa e promove
+   a `responsavel`. Depois de liberado, a pessoa toca em "Já fui liberado,
+   verificar" ou entra de novo.
+6. Project Settings → API: copie a **Project URL** e a chave
+   **publishable/anon** (a pública). Nunca use a `service_role`/secret no site.
+
+### 2. Configurar o site
+Em `js/config.js`, preencha:
+```js
+export const SUPABASE_URL = 'https://SEU-PROJETO.supabase.co';
+export const SUPABASE_PUBLISHABLE_KEY = 'chave-publishable';
+```
+A chave publishable pode ficar no frontend: quem protege é o RLS.
+Sem perfil ativo, a pessoa fica na tela de aguardando liberação mesmo
+com senha certa, e o RLS barra mensagens, salas, leituras e anexos.
+
+### 3. Publicar (quando aprovar)
+- Vercel: importar a pasta como site estático (sem build), ou arrastar a pasta
+  no deploy manual. Não precisa variável de ambiente: a config é pública.
+- Criar atalho na área de trabalho dos 4 PCs e na tela inicial do celular.
+
+### 4. Testar de verdade
+1. Entrar com dois vendedores em dois PCs/celulares.
+2. Mandar mensagem na Geral: tem que aparecer no outro sem atualizar a página.
+3. Conferir online, bolinha de não lidas nas outras salas e histórico ao reabrir.
+4. Anexar uma foto e um PDF pelo clipe 📎: têm que aparecer no outro PC,
+   abrir pelo botão Ver/Abrir e recusar arquivo acima de 10 MB ou `.exe`.
+5. Criar conta nova (nome + senha): tem que cair em "Aguardando liberação",
+   sem ver mensagem/anexo nenhum. Ativar no `chat_perfis` e verificar:
+   tem que entrar. Tentar nome/senha errados: tem que recusar.
+6. Abrir o link de um anexo deslogado/em aba anônima depois de 5 minutos:
+   tem que expirar (link assinado temporário, anexo nunca é público).
+
+## Como funciona
+- `index.html` + `style.css` + `js/app.js`: tela nas cores amarelo/azul-marinho do mock.
+- Login: nome → e-mail interno `nome@chat.loja.local` no Supabase Auth.
+- Criar conta: `signUp` com esse e-mail + insert do próprio perfil pendente
+  (`ativo=false`, `papel='vendedor'`). A policy de insert só aceita isso e
+  não há policy de update para o usuário: ninguém se libera sozinho.
+- Tempo real: Realtime `postgres_changes` em `chat_mensagens`; online via Presence.
+- Não lidas: tabela `chat_leituras` guarda a última leitura de cada um por sala.
+- Texto da mensagem é inserido com `textContent` (sem HTML/XSS).
+- Anexo: botão 📎 ao lado de digitar, prévia com nome/tamanho antes de enviar.
+  Arquivo vai para o bucket privado `chat-anexos`, na pasta do próprio usuário;
+  leitura só por link assinado de 5 minutos gerado ao clicar em Ver/Abrir.
+  Tipos aceitos: JPG/PNG/WEBP/GIF, PDF, TXT, CSV, XLSX e DOCX, até 10 MB.
+  Se a mensagem falhar depois do upload, o arquivo é apagado para não ficar órfão.
+
+## Risco do cadastro aberto e mitigação
+Ligar o signup vale para o **projeto Supabase inteiro** (compartilhado com
+romaneio/CRM), então qualquer pessoa com o link do chat pode criar uma
+conta Auth com nome inventado. O que impede o estrago:
+- Conta nova nasce **pendente**: sem `ativo=true` não lê nem escreve
+  mensagens, salas, leituras ou anexos (RLS `chat_eh_equipe()`), e não
+  consegue se ativar/promover sozinha (sem policy de update).
+- O responsável só ativa quem conferir **pessoalmente**; cadastro
+  desconhecido não se ativa — apaga-se o usuário em Authentication → Users.
+- Nome repetido não rouba conta alheia: o e-mail interno é único, e quem
+  já tem conta entra pela aba Entrar com a própria senha.
+- **Depois que a equipe estiver criada, desligue o signup**
+  (Authentication → Providers → Email → Allow new users to sign up: off)
+  e só religue quando entrar alguém novo. Confira antes se outro sistema
+  do mesmo projeto depende de cadastro aberto.
+- Opcional, se o painel oferecer: captcha no Auth e limites de taxa
+  (rate limits) para frear criação em massa de contas pendentes.
+- Senha esquecida continua manual pelo responsável no painel (o e-mail
+  interno não recebe recuperação).
+
+## Testes
+```bash
+node --test tests/utils.test.js
+```
+
+## Limites desta primeira versão
+- Sem áudio, sem conversa privada 1 a 1, sem editar/apagar mensagem.
+- Anexo: 1 arquivo por mensagem, até 10 MB, só os tipos listados acima
+  (sem vídeo, ZIP ou executável). Foto não é comprimida antes de enviar.
+- Histórico carrega as últimas 400 mensagens (suficiente para o uso da loja;
+  paginação fica para depois, se precisar).
+- Online é presença do navegador aberto; fechou a aba, sai da lista.
+- Recuperação de senha é manual pelo responsável no painel do Supabase
+  (e-mail interno não recebe mensagem).

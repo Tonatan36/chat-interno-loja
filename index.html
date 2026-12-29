@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chat Interno da Loja</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<section id="loginView" class="login-wrap">
+  <form id="loginForm" class="login-card">
+    <div class="brand"><span class="logo">AF</span><div><strong>Chat Interno</strong><small>da Loja</small></div></div>
+    <h1 id="loginTitulo">Entrar</h1>
+    <p id="loginSub">Só a equipe entra, cada um com sua senha.</p>
+    <div class="auth-tabs" role="tablist" aria-label="Entrar ou criar conta">
+      <button id="abaEntrar" class="auth-tab ativa" type="button" role="tab" aria-selected="true">Entrar</button>
+      <button id="abaCriar" class="auth-tab" type="button" role="tab" aria-selected="false">Criar conta</button>
+    </div>
+    <label>Nome do vendedor<input id="loginNome" autocomplete="username" required placeholder="Ex.: Ewerton"></label>
+    <label>Senha<input id="loginSenha" type="password" autocomplete="current-password" required></label>
+    <button id="loginBtn" class="primary" type="submit">Entrar</button>
+    <p id="loginErro" class="erro" role="alert"></p>
+    <p id="setupAviso" class="aviso" hidden>Configuração do Supabase ainda não preenchida. Veja o README. Para ver a tela, abra com <code>?demo=1</code>.</p>
+  </form>
+</section>
+
+<section id="pendenteView" class="login-wrap" hidden>
+  <div class="login-card pendente-card">
+    <div class="brand"><span class="logo">AF</span><div><strong>Chat Interno</strong><small>da Loja</small></div></div>
+    <h1>Aguardando liberação</h1>
+    <p>Olá, <strong id="pendenteNome">—</strong>. Sua conta foi criada, mas ainda está
+      <strong>aguardando liberação do responsável</strong>.</p>
+    <p>Você ainda não vê mensagens nem anexos. Peça ao responsável para ativar seu
+      perfil e depois toque em verificar.</p>
+    <button id="pendenteVerificar" class="primary" type="button">Já fui liberado, verificar</button>
+    <button id="pendenteSair" class="secondary" type="button">Sair</button>
+    <p id="pendenteErro" class="erro" role="alert"></p>
+  </div>
+</section>
+
+<main id="appView" class="app" hidden>
+  <aside class="sidebar">
+    <div class="brand light"><span class="logo">AF</span><div><strong>Chat Interno</strong><small>da Loja</small></div></div>
+    <div class="me"><span id="meAvatar" class="avatar">E</span><div><strong id="meNome">—</strong><small><i class="dot"></i> online agora</small></div></div>
+    <h2>SALAS</h2>
+    <nav id="salas"></nav>
+    <h2>ONLINE (<span id="onlineCount">0</span>)</h2>
+    <ul id="onlineList" class="online"></ul>
+    <button id="sairBtn" class="ghost">Sair</button>
+  </aside>
+
+  <section class="chat">
+    <header>
+      <div><h1 id="salaTitulo"># Sala Geral</h1><p id="salaSub">mensagens salvas na nuvem</p></div>
+      <span class="pill"><i class="dot"></i> online</span>
+    </header>
+    <div id="mensagens" class="mensagens" aria-live="polite"></div>
+    <div id="anexoPreview" class="anexo-preview" hidden>
+      <span aria-hidden="true">📎</span>
+      <span id="anexoInfo"></span>
+      <button id="anexoRemover" type="button" aria-label="Remover anexo">✕</button>
+    </div>
+    <form id="enviarForm" class="composer">
+      <button id="anexoBtn" class="clip" type="button" title="Anexar foto, PDF ou arquivo (até 10 MB)" aria-label="Anexar arquivo">📎</button>
+      <input id="anexoInput" type="file" hidden
+        accept="application/pdf,image/jpeg,image/png,image/webp,image/gif,text/plain,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.openxmlformats-officedocument.wordprocessingml.document">
+      <input id="texto" maxlength="2000" placeholder="Digite uma mensagem para a loja..." autocomplete="off">
+      <button id="enviarBtn" class="primary" type="submit">Enviar ➤</button>
+    </form>
+  </section>
+</main>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>
