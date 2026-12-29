@@ -187,3 +187,46 @@ export function formatarDuracao(segundos) {
   const total = Math.max(0, Math.floor(Number(segundos) || 0));
   return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
 }
+
+// --- Chat privado 1 a 1 ---
+// Mensagem de sala: sala_id preenchido, destinatario_id nulo.
+// Mensagem privada: sala_id nulo, destinatario_id = a outra pessoa.
+// O banco trava esse XOR e o RLS só entrega privada para autor/destinatário.
+export function ehPrivada(m) {
+  return Boolean(m?.destinatario_id) && !m?.sala_id;
+}
+
+export function outroDaConversa(m, meuId) {
+  if (!ehPrivada(m)) return null;
+  return m.autor_id === meuId ? m.destinatario_id : m.autor_id;
+}
+
+// conversa = { tipo: 'sala'|'privado', id: salaId|pessoaId }
+export function mensagensDaConversa(mensagens, conversa, meuId) {
+  return (mensagens || []).filter(m => conversa?.tipo === 'privado'
+    ? ehPrivada(m) && (m.autor_id === meuId || m.destinatario_id === meuId)
+      && outroDaConversa(m, meuId) === conversa.id
+    : !ehPrivada(m) && m.sala_id === conversa?.id);
+}
+
+export function contarNaoLidasPrivadas(mensagens, leiturasPrivadas, meuId) {
+  const contagem = {};
+  for (const m of mensagens || []) {
+    if (!ehPrivada(m) || m.autor_id === meuId || m.destinatario_id !== meuId) continue;
+    const desde = leiturasPrivadas?.[m.autor_id];
+    if (!desde || new Date(m.criado_em) > new Date(desde)) {
+      contagem[m.autor_id] = (contagem[m.autor_id] || 0) + 1;
+    }
+  }
+  return contagem;
+}
+
+// Campos de destino para o insert: sala OU pessoa, nunca os dois, nunca si mesmo.
+export function destinoMensagem(conversa, meuId) {
+  if (conversa?.tipo === 'privado') {
+    if (!conversa.id || conversa.id === meuId) return null;
+    return { sala_id: null, destinatario_id: conversa.id };
+  }
+  if (!SALAS.some(s => s.id === conversa?.id)) return null;
+  return { sala_id: conversa.id, destinatario_id: null };
+}

@@ -5,6 +5,14 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Chat Interno da Loja</title>
 <link rel="stylesheet" href="style.css">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#2b2d56">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Chat Loja">
 </head>
 <body>
 <section id="loginView" class="login-wrap">
@@ -52,8 +60,12 @@
     <div class="me"><span id="meAvatar" class="avatar">E</span><div><strong id="meNome">—</strong><small><span id="meSetor">Equipe</span> · <i class="dot"></i> online agora</small></div></div>
     <h2>SALAS</h2>
     <nav id="salas"></nav>
+    <h2>EQUIPE — PRIVADO 🔒</h2>
+    <nav id="equipe" aria-label="Equipe ativa, conversa privada"></nav>
     <h2>ONLINE (<span id="onlineCount">0</span>)</h2>
     <ul id="onlineList" class="online"></ul>
+    <button id="instalarBtn" class="ghost" type="button" hidden>📲 Instalar app</button>
+    <p id="instalarIos" class="instalar-ios" hidden>No iPhone: toque em <strong>Compartilhar</strong> e depois em <strong>Adicionar à Tela de Início</strong>.</p>
     <button id="sairBtn" class="ghost">Sair</button>
   </aside>
 

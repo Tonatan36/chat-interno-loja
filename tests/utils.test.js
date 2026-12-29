@@ -167,3 +167,72 @@ test('áudio: tela grava/parar/cancelar/enviar e bucket aceita os tipos', async 
   assert.match(app, /mostrarPlayerAudio/);
   assert.match(app, /createSignedUrl\(m\.anexo_path, 300\)/);
 });
+
+test('privado 1 a 1: filtra só os dois, não vaza para sala nem terceiro', async () => {
+  const { ehPrivada, mensagensDaConversa, contarNaoLidasPrivadas, destinoMensagem } =
+    await import('../js/utils.js');
+  const msgs = [
+    { sala_id: 'geral', destinatario_id: null, autor_id: 'carlos', criado_em: '2026-12-28T21:00:00Z' },
+    { sala_id: null, destinatario_id: 'eu', autor_id: 'carlos', criado_em: '2026-12-28T21:01:00Z' },
+    { sala_id: null, destinatario_id: 'carlos', autor_id: 'eu', criado_em: '2026-12-28T21:02:00Z' },
+    { sala_id: null, destinatario_id: 'ana', autor_id: 'carlos', criado_em: '2026-12-28T21:03:00Z' },
+  ];
+  assert.equal(ehPrivada(msgs[1]), true);
+  assert.equal(ehPrivada(msgs[0]), false);
+  // Sala não mostra privada; privado com Carlos não mostra a da Ana.
+  assert.equal(mensagensDaConversa(msgs, { tipo: 'sala', id: 'geral' }, 'eu').length, 1);
+  assert.equal(mensagensDaConversa(msgs, { tipo: 'privado', id: 'carlos' }, 'eu').length, 2);
+  assert.deepEqual(contarNaoLidasPrivadas(msgs, {}, 'eu'), { carlos: 1 });
+  assert.deepEqual(contarNaoLidasPrivadas(msgs, { carlos: '2026-12-28T21:05:00Z' }, 'eu'), {});
+  // Destino: sala OU pessoa, nunca si mesmo nem sala inventada.
+  assert.deepEqual(destinoMensagem({ tipo: 'sala', id: 'balcao' }, 'eu'),
+    { sala_id: 'balcao', destinatario_id: null });
+  assert.deepEqual(destinoMensagem({ tipo: 'privado', id: 'ana' }, 'eu'),
+    { sala_id: null, destinatario_id: 'ana' });
+  assert.equal(destinoMensagem({ tipo: 'privado', id: 'eu' }, 'eu'), null);
+  assert.equal(destinoMensagem({ tipo: 'sala', id: 'inventada' }, 'eu'), null);
+});
+
+test('privado 1 a 1: RLS estrito no schema, anexo privado idem', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const schema = await readFile(new URL('../supabase/schema.sql', import.meta.url), 'utf8');
+  const app = await readFile(new URL('../js/app.js', import.meta.url), 'utf8');
+  const html = await readFile(new URL('../index.html', import.meta.url), 'utf8');
+  assert.match(schema, /destinatario_id uuid references public\.chat_perfis/);
+  assert.match(schema, /chat_mensagens_destino_check[\s\S]*\(sala_id is not null\) <> \(destinatario_id is not null\)/);
+  assert.match(schema, /destinatario_id <> autor_id/);
+  assert.match(schema, /chat_leituras_privadas/);
+  // Leitura: sala p/ equipe, privada só autor/destinatário.
+  assert.match(schema, /sala_id is not null\s*\n\s*or autor_id = auth\.uid\(\)\s*\n\s*or destinatario_id = auth\.uid\(\)/);
+  // Envio privado: só p/ outra pessoa ativa.
+  assert.match(schema, /destinatario_id <> auth\.uid\(\)\s*\n\s*and public\.chat_perfil_ativo\(destinatario_id\)/);
+  // Anexo: leitura pela função que confere sala/autor/destinatário.
+  assert.match(schema, /chat_pode_ler_anexo\(name\)/);
+  assert.doesNotMatch(schema, /chat_equipe_le_anexos[\s\S]{0,200}chat_eh_equipe\(\)\)/);
+  assert.match(html, /id="equipe"/);
+  assert.match(app, /trocarPrivado/);
+  assert.match(app, /destinoMensagem\(conversaAtual, eu\.id\)/);
+});
+
+test('PWA: manifest, ícones, SW só da casca e botão instalar', async () => {
+  const { readFile, stat } = await import('node:fs/promises');
+  const manifest = JSON.parse(await readFile(new URL('../manifest.webmanifest', import.meta.url), 'utf8'));
+  const sw = await readFile(new URL('../sw.js', import.meta.url), 'utf8');
+  const app = await readFile(new URL('../js/app.js', import.meta.url), 'utf8');
+  const html = await readFile(new URL('../index.html', import.meta.url), 'utf8');
+  assert.equal(manifest.display, 'standalone');
+  assert.deepEqual(manifest.icons.map(i => i.sizes), ['any', '192x192', '512x512', '512x512']);
+  for (const icone of ['icon-192.png', 'icon-512.png']) {
+    assert.ok((await stat(new URL(`../icons/${icone}`, import.meta.url))).size > 500);
+  }
+  // SW: só próprio domínio/GET/casca; nada de Supabase em cache.
+  assert.match(sw, /url\.origin !== self\.location\.origin/);
+  assert.match(sw, /ev\.request\.method !== 'GET'/);
+  assert.doesNotMatch(sw.replace(/^\/\/.*$/gm, ''), /supabase/i); // só comentário pode citar
+  assert.match(html, /rel="manifest"/);
+  assert.match(html, /apple-touch-icon/);
+  assert.match(html, /id="instalarBtn"[^>]*hidden/);
+  assert.match(html, /Adicionar à Tela de Início/);
+  assert.match(app, /beforeinstallprompt/);
+  assert.match(app, /serviceWorker\.register\('sw\.js'\)/);
+});

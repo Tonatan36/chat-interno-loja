@@ -2,7 +2,8 @@ import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js
 import { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY } from './config.js';
 import { SALAS, emailDoNome, validarMensagem, contarNaoLidas, horaCurta,
   validarAnexo, formatarTamanho, caminhoAnexo, validarCadastro, perfilPendente, rotuloPapel,
-  escolherMimeAudio, mimeBaseAudio, nomeArquivoAudio, ehAudio, formatarDuracao } from './utils.js';
+  escolherMimeAudio, mimeBaseAudio, nomeArquivoAudio, ehAudio, formatarDuracao,
+  mensagensDaConversa, contarNaoLidasPrivadas, destinoMensagem } from './utils.js';
 
 const $ = id => document.getElementById(id);
 const demo = new URLSearchParams(location.search).has('demo');
@@ -10,9 +11,11 @@ const configurado = Boolean(SUPABASE_URL && SUPABASE_PUBLISHABLE_KEY);
 const supabase = configurado ? createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY) : null;
 
 let eu = null;              // { id, nome, papel }
-let salaAtual = 'geral';
+let conversaAtual = { tipo: 'sala', id: 'geral' }; // ou { tipo:'privado', id: pessoaId }
 let mensagens = [];         // últimas mensagens de todas as salas (p/ não lidas)
 let leituras = {};          // sala_id -> ISO
+let leiturasPrivadas = {};  // pessoa_id -> ISO
+let onlineIds = new Set();  // ids presentes (Presence)
 let perfis = new Map();     // id -> { nome, papel }
 let canal = null;
 let anexoPendente = null;   // File escolhido, aguardando enviar
@@ -44,6 +47,8 @@ function mostrarApp() {
   $('meSetor').textContent = rotuloPapel(eu.papel);
   $('meAvatar').textContent = eu.nome.slice(0, 1).toUpperCase();
   desenharSalas();
+  desenharEquipe();
+  atualizarCabecalho();
 }
 
 // Conta criada mas ainda não liberada: NÃO carrega mensagens/anexos nem
@@ -71,12 +76,12 @@ function desenharSalas(naoLidas = {}) {
   nav.replaceChildren();
   for (const sala of SALAS) {
     const b = document.createElement('button');
-    b.className = 'sala' + (sala.id === salaAtual ? ' ativa' : '');
+    b.className = 'sala' + (conversaAtual.tipo === 'sala' && sala.id === conversaAtual.id ? ' ativa' : '');
     const nome = document.createElement('span');
     nome.textContent = `# ${sala.nome}`;
     b.append(nome);
     const n = naoLidas[sala.id] || 0;
-    if (n > 0 && sala.id !== salaAtual) {
+    if (n > 0 && !(conversaAtual.tipo === 'sala' && sala.id === conversaAtual.id)) {
       const badge = document.createElement('span');
       badge.className = 'badge';
       badge.textContent = n > 99 ? '99+' : String(n);
@@ -85,14 +90,67 @@ function desenharSalas(naoLidas = {}) {
     b.onclick = () => trocarSala(sala.id);
     nav.append(b);
   }
-  const sala = SALAS.find(s => s.id === salaAtual);
-  $('salaTitulo').textContent = `# Sala ${sala.nome}`;
+}
+
+function atualizarCabecalho() {
+  if (conversaAtual.tipo === 'privado') {
+    const pessoa = perfis.get(conversaAtual.id);
+    $('salaTitulo').textContent = `🔒 ${pessoa?.nome || 'Conversa privada'}`;
+    $('salaSub').textContent = pessoa
+      ? `${rotuloPapel(pessoa.papel)} · conversa privada, só vocês dois veem`
+      : 'conversa privada, só vocês dois veem';
+    $('texto').placeholder = `Mensagem privada para ${pessoa?.nome || 'a pessoa'}...`;
+  } else {
+    const sala = SALAS.find(s => s.id === conversaAtual.id);
+    $('salaTitulo').textContent = `# Sala ${sala.nome}`;
+    $('salaSub').textContent = demo ? 'MODO DEMO — dados fictícios, nada é salvo' : 'mensagens salvas na nuvem';
+    $('texto').placeholder = 'Digite uma mensagem para a loja...';
+  }
+}
+
+// Lista da equipe ativa (menos eu): clicar abre o privado 1 a 1.
+function desenharEquipe(naoLidasPrivadas = {}) {
+  const nav = $('equipe');
+  if (!nav) return;
+  nav.replaceChildren();
+  const pessoas = [...perfis.entries()]
+    .filter(([id]) => id !== eu?.id)
+    .sort((a, b) => a[1].nome.localeCompare(b[1].nome, 'pt-BR'));
+  if (!pessoas.length) {
+    const vazio = document.createElement('p');
+    vazio.className = 'equipe-vazia';
+    vazio.textContent = 'Ninguém liberado ainda.';
+    nav.append(vazio);
+    return;
+  }
+  for (const [id, pessoa] of pessoas) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'pessoa' + (conversaAtual.tipo === 'privado' && conversaAtual.id === id ? ' ativa' : '');
+    const nome = document.createElement('span');
+    nome.className = 'pessoa-nome';
+    if (onlineIds.has(id)) {
+      const dot = document.createElement('i'); dot.className = 'dot';
+      nome.append(dot, document.createTextNode(' '));
+    }
+    nome.append(document.createTextNode(`${pessoa.nome} · ${rotuloPapel(pessoa.papel)}`));
+    b.append(nome);
+    const n = naoLidasPrivadas[id] || 0;
+    if (n > 0 && !(conversaAtual.tipo === 'privado' && conversaAtual.id === id)) {
+      const badge = document.createElement('span');
+      badge.className = 'badge';
+      badge.textContent = n > 99 ? '99+' : String(n);
+      b.append(badge);
+    }
+    b.onclick = () => trocarPrivado(id);
+    nav.append(b);
+  }
 }
 
 function desenharMensagens() {
   const box = $('mensagens');
   box.replaceChildren();
-  for (const m of mensagens.filter(m => m.sala_id === salaAtual)) {
+  for (const m of mensagensDaConversa(mensagens, conversaAtual, eu.id)) {
     const div = document.createElement('article');
     div.className = 'msg' + (m.autor_id === eu.id ? ' minha' : '');
     const top = document.createElement('div'); top.className = 'top';
@@ -187,6 +245,7 @@ function limparAnexoPendente() {
 
 function atualizarNaoLidas() {
   desenharSalas(contarNaoLidas(mensagens, leituras, eu.id));
+  desenharEquipe(contarNaoLidasPrivadas(mensagens, leiturasPrivadas, eu.id));
 }
 
 async function marcarLida(salaId) {
@@ -199,23 +258,50 @@ async function marcarLida(salaId) {
   }
 }
 
+async function marcarLidaPrivada(pessoaId) {
+  leiturasPrivadas[pessoaId] = new Date().toISOString();
+  atualizarNaoLidas();
+  if (supabase && eu) {
+    await supabase.from('chat_leituras_privadas').upsert(
+      { usuario_id: eu.id, outro_id: pessoaId, ultima_leitura_em: leiturasPrivadas[pessoaId] },
+      { onConflict: 'usuario_id,outro_id' });
+  }
+}
+
+async function marcarConversaAtualLida() {
+  if (conversaAtual.tipo === 'privado') await marcarLidaPrivada(conversaAtual.id);
+  else await marcarLida(conversaAtual.id);
+}
+
 async function trocarSala(salaId) {
-  salaAtual = salaId;
-  desenharSalas();
+  conversaAtual = { tipo: 'sala', id: salaId };
+  atualizarCabecalho();
   desenharMensagens();
-  await marcarLida(salaId);
+  await marcarConversaAtualLida();
+}
+
+async function trocarPrivado(pessoaId) {
+  conversaAtual = { tipo: 'privado', id: pessoaId };
+  atualizarCabecalho();
+  desenharMensagens();
+  await marcarConversaAtualLida();
 }
 
 async function carregarTudo() {
-  const [{ data: msgs, error }, { data: listaPerfis }, { data: listaLeituras }] = await Promise.all([
+  const [{ data: msgs, error }, { data: listaPerfis }, { data: listaLeituras },
+    { data: listaLeiturasPrivadas }] = await Promise.all([
     supabase.from('chat_mensagens').select('*').order('criado_em', { ascending: false }).limit(400),
     supabase.from('chat_perfis').select('id,nome,papel').eq('ativo', true),
     supabase.from('chat_leituras').select('*').eq('usuario_id', eu.id),
+    // Se o SQL do privado ainda não rodou, vem erro/vazio: salas seguem normais.
+    supabase.from('chat_leituras_privadas').select('*').eq('usuario_id', eu.id),
   ]);
   if (error) throw error;
   mensagens = (msgs || []).reverse();
   perfis = new Map((listaPerfis || []).map(p => [p.id, { nome: p.nome, papel: p.papel }]));
   leituras = Object.fromEntries((listaLeituras || []).map(l => [l.sala_id, l.ultima_leitura_em]));
+  leiturasPrivadas = Object.fromEntries(
+    (listaLeiturasPrivadas || []).map(l => [l.outro_id, l.ultima_leitura_em]));
 }
 
 function assinarRealtime() {
@@ -223,13 +309,17 @@ function assinarRealtime() {
     .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'chat_mensagens' }, ({ new: m }) => {
       if (mensagens.some(x => x.id === m.id)) return;
       mensagens.push(m);
-      if (m.sala_id === salaAtual) { desenharMensagens(); marcarLida(salaAtual); }
-      else atualizarNaoLidas();
+      // RLS: privada só chega aqui para autor/destinatário, nunca para a sala.
+      if (mensagensDaConversa([m], conversaAtual, eu.id).length) {
+        desenharMensagens(); marcarConversaAtualLida();
+      } else atualizarNaoLidas();
     })
     .on('presence', { event: 'sync' }, () => {
       const estado = canal.presenceState();
       const pessoas = Object.values(estado).flat().filter(p => p.nome);
       const unicos = [...new Map(pessoas.map(p => [p.nome, p])).values()];
+      onlineIds = new Set(pessoas.map(p => p.id).filter(Boolean));
+      desenharEquipe(contarNaoLidasPrivadas(mensagens, leiturasPrivadas, eu.id));
       $('onlineCount').textContent = String(unicos.length);
       const ul = $('onlineList');
       ul.replaceChildren(...unicos.map(p => {
@@ -240,7 +330,7 @@ function assinarRealtime() {
       }));
     })
     .subscribe(async status => {
-      if (status === 'SUBSCRIBED') await canal.track({ nome: eu.nome, papel: eu.papel });
+      if (status === 'SUBSCRIBED') await canal.track({ id: eu.id, nome: eu.nome, papel: eu.papel });
     });
 }
 
@@ -277,7 +367,7 @@ async function entrarComSessao(user) {
   desenharMensagens();
   atualizarNaoLidas();
   assinarRealtime();
-  await marcarLida(salaAtual);
+  await marcarConversaAtualLida();
 }
 
 function iniciarDemo() {
@@ -286,8 +376,18 @@ function iniciarDemo() {
     id: `demo-${i}`, sala_id: 'geral', autor_id: nome === 'Ewerton' ? eu.id : `demo-${nome}`,
     autor_nome: nome, autor_papel: papel, texto, hora, criado_em: new Date().toISOString(),
   }));
+  perfis = new Map([
+    [eu.id, { nome: 'Ewerton', papel: 'responsavel' }],
+    ['demo-Carlos', { nome: 'Carlos', papel: 'vendedor' }],
+    ['demo-Ana', { nome: 'Ana', papel: 'caixa' }],
+    ['demo-Pedro', { nome: 'Pedro', papel: 'suporte' }],
+  ]);
+  onlineIds = new Set(perfis.keys());
+  mensagens.push({ id: 'demo-privada', sala_id: null, destinatario_id: eu.id,
+    autor_id: 'demo-Carlos', autor_nome: 'Carlos', autor_papel: 'vendedor',
+    texto: 'Privado: consegue cobrir meu balcão às 16h?', hora: '15:52',
+    criado_em: new Date().toISOString() });
   mostrarApp();
-  $('salaSub').textContent = 'MODO DEMO — dados fictícios, nada é salvo';
   $('onlineCount').textContent = '4';
   $('onlineList').replaceChildren(...[
     ['Ewerton', 'responsavel'], ['Carlos', 'vendedor'], ['Ana', 'caixa'], ['Pedro', 'suporte'],
@@ -304,6 +404,7 @@ function iniciarDemo() {
     texto: '', hora: '15:51', autor_papel: 'vendedor', criado_em: new Date().toISOString(),
     anexo_nome: 'audio-20261228-155100.webm', anexo_tipo: 'audio/webm', anexo_tamanho: 68400 });
   desenharSalas({ balcao: 2, avisos: 1 });
+  desenharEquipe({ 'demo-Carlos': 1 });
   desenharMensagens();
 }
 
@@ -416,7 +517,8 @@ $('anexoRemover').addEventListener('click', limparAnexoPendente);
 // Envia texto e/ou arquivo (anexo do clipe ou áudio gravado) para a sala atual.
 async function enviarMensagem(texto, arquivo) {
   if (demo) {
-    mensagens.push({ id: crypto.randomUUID(), sala_id: salaAtual, autor_id: eu.id,
+    const destino = destinoMensagem(conversaAtual, eu.id);
+    mensagens.push({ id: crypto.randomUUID(), ...destino, autor_id: eu.id,
       autor_nome: eu.nome, texto, criado_em: new Date().toISOString(),
       ...(arquivo ? { anexo_nome: arquivo.name, anexo_tipo: arquivo.type,
         anexo_tamanho: arquivo.size, anexo_url_local: URL.createObjectURL(arquivo) } : {}) });
@@ -437,8 +539,10 @@ async function enviarMensagem(texto, arquivo) {
       anexo = { anexo_path: caminho, anexo_nome: arquivo.name,
         anexo_tipo: mimeBaseAudio(arquivo.type) || arquivo.type, anexo_tamanho: arquivo.size };
     }
+    const destino = destinoMensagem(conversaAtual, eu.id);
+    if (!destino) throw new Error('destino inválido');
     const { error } = await supabase.from('chat_mensagens')
-      .insert({ sala_id: salaAtual, autor_id: eu.id, texto: texto || null, ...anexo });
+      .insert({ ...destino, autor_id: eu.id, texto: texto || null, ...anexo });
     if (error) throw error;
     return true; // a mensagem aparece pelo Realtime
   } catch {
@@ -580,3 +684,31 @@ else {
     try { await entrarComSessao(data.session.user); } catch { /* fica no login */ }
   }
 }
+
+
+// --- PWA instalável ---
+// Service worker guarda SÓ a casca (HTML/CSS/JS/ícones); mensagem, anexo,
+// áudio e login nunca entram em cache (ver sw.js).
+if ('serviceWorker' in navigator && location.protocol === 'https:') {
+  navigator.serviceWorker.register('sw.js').catch(() => { /* sem SW, chat funciona igual */ });
+}
+let promptInstalar = null;
+window.addEventListener('beforeinstallprompt', ev => {
+  ev.preventDefault();
+  promptInstalar = ev;
+  $('instalarBtn').hidden = false;
+});
+$('instalarBtn')?.addEventListener('click', async () => {
+  if (!promptInstalar) return;
+  promptInstalar.prompt();
+  await promptInstalar.userChoice.catch(() => null);
+  promptInstalar = null;
+  $('instalarBtn').hidden = true;
+});
+window.addEventListener('appinstalled', () => { $('instalarBtn').hidden = true; });
+// iPhone/Safari não tem beforeinstallprompt: mostra a instrução manual,
+// só se ainda não estiver aberto como app instalado.
+const ehIos = /iphone|ipad|ipod/i.test(navigator.userAgent);
+const jaInstalado = window.matchMedia?.('(display-mode: standalone)').matches
+  || navigator.standalone === true;
+if (ehIos && !jaInstalado) $('instalarIos').hidden = false;

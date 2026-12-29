@@ -60,3 +60,12 @@ button,input{font:inherit}.primary{background:#fece2e;color:#2b2d56;border:0;bor
 .audio-btn:disabled{opacity:.55;cursor:wait}
 .anexo-card audio{flex:1;min-width:170px;height:38px}
 @media(max-width:760px){.audio-bar{margin:0 12px 8px}.composer{gap:7px;padding:8px}.clip{padding:9px 10px}.primary{padding:11px 12px}}
+
+#equipe{display:grid;gap:8px}.pessoa{border:0;text-align:left;border-radius:14px;padding:12px 14px;background:#1d1f42;color:#fff;cursor:pointer;display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:15px}
+.pessoa.ativa{background:#fece2e;color:#2b2d56;font-weight:800}.pessoa-nome{overflow-wrap:anywhere}
+.equipe-vazia{color:#aeb4d6;margin:0;font-size:14px}
+@media(max-width:760px){#equipe{display:flex;overflow-x:auto;padding-bottom:4px}.pessoa{white-space:nowrap;padding:10px 12px;font-size:14px}}
+
+.instalar-ios{color:#c8cdea;font-size:14px;margin:0;line-height:1.45}
+#instalarBtn[hidden],.instalar-ios[hidden]{display:none}
+.ghost{margin-top:0}#sairBtn{margin-top:auto}

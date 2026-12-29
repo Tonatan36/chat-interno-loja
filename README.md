@@ -2,7 +2,7 @@
 
 Chat separado para a equipe — 4 vendedores, caixa, ADM e suporte (login
 próprio ou **Criar conta** na hora com nome + setor + senha, com liberação
-do responsável; o setor aparece no perfil, no online e nas mensagens), salas **Geral / Balcão / Entregas / Avisos**,
+do responsável; o setor aparece no perfil, no online e nas mensagens), salas **Geral / Balcão / Entregas / Avisos**, **chat privado 1 a 1** (lista EQUIPE, clicar na pessoa), **PWA instalável** no celular/PC,
 mensagens em tempo real, **anexo de foto/PDF/arquivo**, **áudio gravado no navegador (🎤)**, quem está online e bolinha de não lidas. Abre no PC e no celular
 pelo navegador. Nada automático para cliente.
 
@@ -127,8 +127,31 @@ conta Auth com nome inventado. O que impede o estrago:
 node --test tests/utils.test.js
 ```
 
+## Chat privado 1 a 1 e PWA
+- Na barra lateral, **EQUIPE — PRIVADO 🔒** lista quem já foi liberado (com
+  bolinha verde se online e badge de não lidas). Clicar na pessoa abre a
+  conversa privada: texto, 📎 anexo e 🎤 áudio funcionam igual às salas.
+- No banco: mensagem privada tem `sala_id` nulo e `destinatario_id` = a outra
+  pessoa (constraint trava sala+privado juntos e privado para si mesmo).
+  RLS de leitura: sala para a equipe ativa, privada **só autor/destinatário**
+  (Realtime respeita a policy, não entrega a terceiro). Envio privado só
+  para outra pessoa com perfil ativo. Não lidas em `chat_leituras_privadas`.
+  Anexo/áudio de conversa privada: leitura no Storage só para dono da pasta
+  ou autor/destinatário da mensagem (`chat_pode_ler_anexo`), link assinado 5 min.
+- Quem já rodou o schema antigo: rodar o `schema.sql` atualizado de novo
+  (idempotente) para o privado funcionar; sem isso, salas seguem normais e
+  enviar privado é recusado pelo banco.
+- **PWA instalável:** `manifest.webmanifest` + ícones 192/512 + `sw.js`.
+  Botão **📲 Instalar app** aparece quando o navegador oferece
+  (`beforeinstallprompt`, Chrome/Android/PC); no iPhone aparece a instrução
+  Compartilhar → Adicionar à Tela de Início. O service worker guarda **só a
+  casca** (HTML/CSS/JS/ícones/manifest, rede primeiro): mensagem, anexo,
+  áudio, login e qualquer resposta do Supabase **nunca** entram em cache —
+  pedido para outro domínio vai direto à rede. Offline abre a tela, mas
+  conversar exige internet.
+
 ## Limites desta primeira versão
-- Sem conversa privada 1 a 1, sem editar/apagar mensagem.
+- Sem editar/apagar mensagem. Privado 1 a 1: só os dois leem/enviam (RLS), anexo/áudio privado idem.
 - Áudio: 1 por mensagem, até 5 minutos/10 MB, sem transcrição. Navegador
   antigo sem `MediaRecorder` (ex.: Safari muito velho) não grava — o site
   avisa na tela; ouvir funciona onde o player do navegador tocar webm/mp4.
