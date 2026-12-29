@@ -16,7 +16,15 @@
       <button id="abaEntrar" class="auth-tab ativa" type="button" role="tab" aria-selected="true">Entrar</button>
       <button id="abaCriar" class="auth-tab" type="button" role="tab" aria-selected="false">Criar conta</button>
     </div>
-    <label>Nome do vendedor<input id="loginNome" autocomplete="username" required placeholder="Ex.: Ewerton"></label>
+    <label>Seu nome<input id="loginNome" autocomplete="username" required placeholder="Ex.: Ewerton"></label>
+    <label id="setorWrap" hidden>Seu setor
+      <select id="loginSetor">
+        <option value="vendedor">Vendedor</option>
+        <option value="caixa">Caixa</option>
+        <option value="adm">ADM</option>
+        <option value="suporte">Suporte</option>
+      </select>
+    </label>
     <label>Senha<input id="loginSenha" type="password" autocomplete="current-password" required></label>
     <button id="loginBtn" class="primary" type="submit">Entrar</button>
     <p id="loginErro" class="erro" role="alert"></p>
@@ -28,7 +36,7 @@
   <div class="login-card pendente-card">
     <div class="brand"><span class="logo">AF</span><div><strong>Chat Interno</strong><small>da Loja</small></div></div>
     <h1>Aguardando liberação</h1>
-    <p>Olá, <strong id="pendenteNome">—</strong>. Sua conta foi criada, mas ainda está
+    <p>Olá, <strong id="pendenteNome">—</strong> (<span id="pendenteSetor">equipe</span>). Sua conta foi criada, mas ainda está
       <strong>aguardando liberação do responsável</strong>.</p>
     <p>Você ainda não vê mensagens nem anexos. Peça ao responsável para ativar seu
       perfil e depois toque em verificar.</p>
@@ -41,7 +49,7 @@
 <main id="appView" class="app" hidden>
   <aside class="sidebar">
     <div class="brand light"><span class="logo">AF</span><div><strong>Chat Interno</strong><small>da Loja</small></div></div>
-    <div class="me"><span id="meAvatar" class="avatar">E</span><div><strong id="meNome">—</strong><small><i class="dot"></i> online agora</small></div></div>
+    <div class="me"><span id="meAvatar" class="avatar">E</span><div><strong id="meNome">—</strong><small><span id="meSetor">Equipe</span> · <i class="dot"></i> online agora</small></div></div>
     <h2>SALAS</h2>
     <nav id="salas"></nav>
     <h2>ONLINE (<span id="onlineCount">0</span>)</h2>

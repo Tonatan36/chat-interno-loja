@@ -1,7 +1,8 @@
 # Chat Interno da Loja
 
-Chat separado para a equipe: login por vendedor (ou **Criar conta** na hora,
-só nome + senha, com liberação do responsável), salas **Geral / Balcão / Entregas / Avisos**,
+Chat separado para a equipe — 4 vendedores, caixa, ADM e suporte (login
+próprio ou **Criar conta** na hora com nome + setor + senha, com liberação
+do responsável; o setor aparece no perfil, no online e nas mensagens), salas **Geral / Balcão / Entregas / Avisos**,
 mensagens em tempo real, **anexo de foto/PDF/arquivo**, quem está online e bolinha de não lidas. Abre no PC e no celular
 pelo navegador. Nada automático para cliente.
 
@@ -27,11 +28,14 @@ Para ver a tela sem ativar nada: sirva a pasta (`python3 -m http.server`) e abra
    o site gera `nome@chat.loja.local` (nome composto vira
    `joao.pedro@chat.loja.local`, sem acento) e esse e-mail interno não
    recebe mensagem de confirmação.
-4. Cada vendedor abre o chat → aba **Criar conta** → nome + senha (mínimo
-   8 caracteres). A conta nasce **pendente** (`ativo=false`) e cai na tela
+4. Cada pessoa da equipe (vendedor, caixa, ADM, suporte) abre o chat →
+   aba **Criar conta** → nome + **setor** + senha (mínimo 8 caracteres).
+   A conta nasce **pendente** (`ativo=false`) e cai na tela
    "Aguardando liberação do responsável", sem ver mensagens nem anexos.
-5. O responsável confere **pessoalmente** quem é e ativa: Table Editor →
-   `chat_perfis` → linha da pessoa → `ativo = true`, ou no SQL Editor
+5. O responsável confere **pessoalmente** quem é e o setor escolhido e
+   ativa um por um: Table Editor → `chat_perfis` → linha da pessoa →
+   confira `papel` (`vendedor`/`caixa`/`adm`/`suporte`) → `ativo = true`,
+   ou no SQL Editor
    (comandos prontos no fim do `schema.sql`). O primeiro responsável cria
    a própria conta na tela e roda uma vez o `update` que ativa e promove
    a `responsavel`. Depois de liberado, a pessoa toca em "Já fui liberado,
@@ -60,7 +64,8 @@ com senha certa, e o RLS barra mensagens, salas, leituras e anexos.
 3. Conferir online, bolinha de não lidas nas outras salas e histórico ao reabrir.
 4. Anexar uma foto e um PDF pelo clipe 📎: têm que aparecer no outro PC,
    abrir pelo botão Ver/Abrir e recusar arquivo acima de 10 MB ou `.exe`.
-5. Criar conta nova (nome + senha): tem que cair em "Aguardando liberação",
+5. Criar conta nova (nome + setor + senha): tem que cair em "Aguardando liberação",
+   mostrando o setor escolhido,
    sem ver mensagem/anexo nenhum. Ativar no `chat_perfis` e verificar:
    tem que entrar. Tentar nome/senha errados: tem que recusar.
 6. Abrir o link de um anexo deslogado/em aba anônima depois de 5 minutos:
@@ -70,7 +75,9 @@ com senha certa, e o RLS barra mensagens, salas, leituras e anexos.
 - `index.html` + `style.css` + `js/app.js`: tela nas cores amarelo/azul-marinho do mock.
 - Login: nome → e-mail interno `nome@chat.loja.local` no Supabase Auth.
 - Criar conta: `signUp` com esse e-mail + insert do próprio perfil pendente
-  (`ativo=false`, `papel='vendedor'`). A policy de insert só aceita isso e
+  (`ativo=false`, `papel` = setor escolhido entre `vendedor`/`caixa`/`adm`/
+  `suporte`; `responsavel` não é escolhível no cadastro, só promovido pelo
+  responsável). A policy de insert só aceita isso e
   não há policy de update para o usuário: ninguém se libera sozinho.
 - Tempo real: Realtime `postgres_changes` em `chat_mensagens`; online via Presence.
 - Não lidas: tabela `chat_leituras` guarda a última leitura de cada um por sala.

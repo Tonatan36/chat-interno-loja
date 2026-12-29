@@ -1,29 +1,29 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
 import { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY } from './config.js';
 import { SALAS, emailDoNome, validarMensagem, contarNaoLidas, horaCurta,
-  validarAnexo, formatarTamanho, caminhoAnexo, validarCadastro, perfilPendente } from './utils.js';
+  validarAnexo, formatarTamanho, caminhoAnexo, validarCadastro, perfilPendente, rotuloPapel } from './utils.js';
 
 const $ = id => document.getElementById(id);
 const demo = new URLSearchParams(location.search).has('demo');
 const configurado = Boolean(SUPABASE_URL && SUPABASE_PUBLISHABLE_KEY);
 const supabase = configurado ? createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY) : null;
 
-let eu = null;              // { id, nome }
+let eu = null;              // { id, nome, papel }
 let salaAtual = 'geral';
 let mensagens = [];         // últimas mensagens de todas as salas (p/ não lidas)
 let leituras = {};          // sala_id -> ISO
-let perfis = new Map();     // id -> nome
+let perfis = new Map();     // id -> { nome, papel }
 let canal = null;
 let anexoPendente = null;   // File escolhido, aguardando enviar
 let modoAuth = 'entrar';    // 'entrar' | 'criar'
 let usuarioPendente = null; // user Auth aguardando liberação (sem acesso ao chat)
 
 const DEMO_MSGS = [
-  ['Carlos', 'Pedido 126190 saiu para entrega, bairro Água Fria.', '15:42'],
-  ['Ana', 'Romaneio da tarde já impresso. Falta só conferir o pedido 126192.', '15:44'],
-  ['Ewerton', 'Beleza! Já compartilhei o PDF da folha no WhatsApp do motorista.', '15:46'],
-  ['Pedro', 'Cliente do pedido 126192 ligou pedindo para entregar depois das 16h.', '15:48'],
-  ['Carlos', 'Anotado aqui na sala Entregas também, para não perder.', '15:49'],
+  ['Carlos', 'vendedor', 'Pedido 126190 saiu para entrega, bairro Água Fria.', '15:42'],
+  ['Ana', 'caixa', 'Romaneio da tarde já impresso. Falta só conferir o pedido 126192.', '15:44'],
+  ['Ewerton', 'responsavel', 'Beleza! Já compartilhei o PDF da folha no WhatsApp do motorista.', '15:46'],
+  ['Pedro', 'suporte', 'Cliente do pedido 126192 ligou pedindo para entregar depois das 16h.', '15:48'],
+  ['Carlos', 'vendedor', 'Anotado aqui na sala Entregas também, para não perder.', '15:49'],
 ];
 
 function mostrarApp() {
@@ -31,19 +31,21 @@ function mostrarApp() {
   $('pendenteView').hidden = true;
   $('appView').hidden = false;
   $('meNome').textContent = eu.nome;
+  $('meSetor').textContent = rotuloPapel(eu.papel);
   $('meAvatar').textContent = eu.nome.slice(0, 1).toUpperCase();
   desenharSalas();
 }
 
 // Conta criada mas ainda não liberada: NÃO carrega mensagens/anexos nem
 // assina Realtime. O RLS também barra no banco (só perfil ativo lê/escreve).
-function mostrarPendente(user, nome) {
+function mostrarPendente(user, nome, papel) {
   usuarioPendente = user;
   eu = null;
   $('loginView').hidden = true;
   $('appView').hidden = true;
   $('pendenteView').hidden = false;
   $('pendenteNome').textContent = nome || 'equipe';
+  $('pendenteSetor').textContent = rotuloPapel(papel);
   $('pendenteErro').textContent = '';
 }
 
@@ -85,7 +87,10 @@ function desenharMensagens() {
     div.className = 'msg' + (m.autor_id === eu.id ? ' minha' : '');
     const top = document.createElement('div'); top.className = 'top';
     const autor = document.createElement('strong');
-    autor.textContent = perfis.get(m.autor_id) || m.autor_nome || 'Equipe';
+    const perfilAutor = perfis.get(m.autor_id);
+    const nomeAutor = perfilAutor?.nome || m.autor_nome || 'Equipe';
+    const papelAutor = perfilAutor?.papel || m.autor_papel;
+    autor.textContent = papelAutor ? `${nomeAutor} · ${rotuloPapel(papelAutor)}` : nomeAutor;
     const hora = document.createElement('time');
     hora.textContent = m.hora || horaCurta(m.criado_em);
     const p = document.createElement('p');
@@ -171,12 +176,12 @@ async function trocarSala(salaId) {
 async function carregarTudo() {
   const [{ data: msgs, error }, { data: listaPerfis }, { data: listaLeituras }] = await Promise.all([
     supabase.from('chat_mensagens').select('*').order('criado_em', { ascending: false }).limit(400),
-    supabase.from('chat_perfis').select('id,nome').eq('ativo', true),
+    supabase.from('chat_perfis').select('id,nome,papel').eq('ativo', true),
     supabase.from('chat_leituras').select('*').eq('usuario_id', eu.id),
   ]);
   if (error) throw error;
   mensagens = (msgs || []).reverse();
-  perfis = new Map((listaPerfis || []).map(p => [p.id, p.nome]));
+  perfis = new Map((listaPerfis || []).map(p => [p.id, { nome: p.nome, papel: p.papel }]));
   leituras = Object.fromEntries((listaLeituras || []).map(l => [l.sala_id, l.ultima_leitura_em]));
 }
 
@@ -190,25 +195,25 @@ function assinarRealtime() {
     })
     .on('presence', { event: 'sync' }, () => {
       const estado = canal.presenceState();
-      const nomes = Object.values(estado).flat().map(p => p.nome).filter(Boolean);
-      const unicos = [...new Set(nomes)];
+      const pessoas = Object.values(estado).flat().filter(p => p.nome);
+      const unicos = [...new Map(pessoas.map(p => [p.nome, p])).values()];
       $('onlineCount').textContent = String(unicos.length);
       const ul = $('onlineList');
-      ul.replaceChildren(...unicos.map(nome => {
+      ul.replaceChildren(...unicos.map(p => {
         const li = document.createElement('li');
         li.innerHTML = '<i class="dot"></i> ';
-        li.append(document.createTextNode(nome));
+        li.append(document.createTextNode(`${p.nome} · ${rotuloPapel(p.papel)}`));
         return li;
       }));
     })
     .subscribe(async status => {
-      if (status === 'SUBSCRIBED') await canal.track({ nome: eu.nome });
+      if (status === 'SUBSCRIBED') await canal.track({ nome: eu.nome, papel: eu.papel });
     });
 }
 
 async function buscarOuCriarPerfilPendente(user) {
   const { data: perfil, error } = await supabase
-    .from('chat_perfis').select('id,nome,ativo').eq('id', user.id).maybeSingle();
+    .from('chat_perfis').select('id,nome,papel,ativo').eq('id', user.id).maybeSingle();
   if (error) throw error;
   if (perfil) return perfil;
   // Recuperação: conta do chat (@chat.loja.local) sem perfil — ex.: o insert
@@ -216,10 +221,11 @@ async function buscarOuCriarPerfilPendente(user) {
   if (!String(user.email || '').endsWith('@chat.loja.local')) return null;
   const nome = user.user_metadata?.nome
     || String(user.email).split('@')[0].replace(/\./g, ' ');
+  const papel = user.user_metadata?.papel;
   const { data: criado, error: erroInsert } = await supabase
     .from('chat_perfis')
-    .insert({ id: user.id, ...perfilPendente(nome) })
-    .select('id,nome,ativo').single();
+    .insert({ id: user.id, ...perfilPendente(nome, papel) })
+    .select('id,nome,papel,ativo').single();
   if (erroInsert) throw erroInsert;
   return criado;
 }
@@ -230,9 +236,9 @@ async function entrarComSessao(user) {
     await supabase.auth.signOut();
     throw new Error('Usuário sem perfil da equipe. Crie a conta na aba Criar conta.');
   }
-  if (!perfil.ativo) { mostrarPendente(user, perfil.nome); return; }
+  if (!perfil.ativo) { mostrarPendente(user, perfil.nome, perfil.papel); return; }
   usuarioPendente = null;
-  eu = { id: perfil.id, nome: perfil.nome };
+  eu = { id: perfil.id, nome: perfil.nome, papel: perfil.papel };
   await carregarTudo();
   mostrarApp();
   desenharMensagens();
@@ -242,22 +248,24 @@ async function entrarComSessao(user) {
 }
 
 function iniciarDemo() {
-  eu = { id: 'demo-ewerton', nome: 'Ewerton' };
-  mensagens = DEMO_MSGS.map(([nome, texto, hora], i) => ({
+  eu = { id: 'demo-ewerton', nome: 'Ewerton', papel: 'responsavel' };
+  mensagens = DEMO_MSGS.map(([nome, papel, texto, hora], i) => ({
     id: `demo-${i}`, sala_id: 'geral', autor_id: nome === 'Ewerton' ? eu.id : `demo-${nome}`,
-    autor_nome: nome, texto, hora, criado_em: new Date().toISOString(),
+    autor_nome: nome, autor_papel: papel, texto, hora, criado_em: new Date().toISOString(),
   }));
   mostrarApp();
   $('salaSub').textContent = 'MODO DEMO — dados fictícios, nada é salvo';
   $('onlineCount').textContent = '4';
-  $('onlineList').replaceChildren(...['Ewerton', 'Carlos', 'Ana', 'Pedro'].map(nome => {
+  $('onlineList').replaceChildren(...[
+    ['Ewerton', 'responsavel'], ['Carlos', 'vendedor'], ['Ana', 'caixa'], ['Pedro', 'suporte'],
+  ].map(([nome, papel]) => {
     const li = document.createElement('li');
     li.innerHTML = '<i class="dot"></i> ';
-    li.append(document.createTextNode(nome));
+    li.append(document.createTextNode(`${nome} · ${rotuloPapel(papel)}`));
     return li;
   }));
   mensagens.push({ id: 'demo-anexo', sala_id: 'geral', autor_id: 'demo-Ana', autor_nome: 'Ana',
-    texto: 'Segue a foto do romaneio assinado.', hora: '15:50', criado_em: new Date().toISOString(),
+    texto: 'Segue a foto do romaneio assinado.', hora: '15:50', autor_papel: 'caixa', criado_em: new Date().toISOString(),
     anexo_nome: 'romaneio-assinado.jpg', anexo_tipo: 'image/jpeg', anexo_tamanho: 482000 });
   desenharSalas({ balcao: 2, avisos: 1 });
   desenharMensagens();
@@ -272,8 +280,9 @@ function trocarModoAuth(modo) {
   $('abaCriar').setAttribute('aria-selected', String(criar));
   $('loginTitulo').textContent = criar ? 'Criar conta' : 'Entrar';
   $('loginSub').textContent = criar
-    ? 'Só nome e senha. Depois o responsável libera seu acesso.'
+    ? 'Nome, setor e senha. Depois o responsável libera seu acesso.'
     : 'Só a equipe entra, cada um com sua senha.';
+  $('setorWrap').hidden = !criar;
   $('loginBtn').textContent = criar ? 'Criar conta' : 'Entrar';
   $('loginSenha').autocomplete = criar ? 'new-password' : 'current-password';
   $('loginErro').textContent = '';
@@ -282,12 +291,12 @@ $('abaEntrar').addEventListener('click', () => trocarModoAuth('entrar'));
 $('abaCriar').addEventListener('click', () => trocarModoAuth('criar'));
 
 async function criarConta() {
-  const v = validarCadastro($('loginNome').value, $('loginSenha').value);
+  const v = validarCadastro($('loginNome').value, $('loginSenha').value, $('loginSetor').value);
   if (!v.ok) { $('loginErro').textContent = v.erro; return; }
   const { data, error } = await supabase.auth.signUp({
     email: v.email,
     password: $('loginSenha').value,
-    options: { data: { nome: v.nome } },
+    options: { data: { nome: v.nome, papel: v.papel } },
   });
   if (error) {
     $('loginErro').textContent = /already|registered|exists/i.test(error.message || '')
@@ -307,9 +316,9 @@ async function criarConta() {
     return;
   }
   const { error: erroPerfil } = await supabase.from('chat_perfis')
-    .insert({ id: data.user.id, ...perfilPendente(v.nome) });
+    .insert({ id: data.user.id, ...perfilPendente(v.nome, v.papel) });
   if (erroPerfil && erroPerfil.code !== '23505') throw erroPerfil;
-  mostrarPendente(data.user, v.nome);
+  mostrarPendente(data.user, v.nome, v.papel);
 }
 
 $('loginForm').addEventListener('submit', async ev => {

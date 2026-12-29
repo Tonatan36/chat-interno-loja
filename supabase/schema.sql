@@ -3,8 +3,9 @@
 -- cria SOMENTE objetos com prefixo chat_ (tabelas, função, policies, índice)
 -- e o bucket privado chat-anexos. Não apaga nem altera tabelas existentes.
 -- Rodar de novo é seguro (idempotente).
--- Cadastro na hora: cada vendedor cria a conta na tela do chat só com
--- nome + senha (e-mail interno nome@chat.loja.local). O perfil nasce
+-- Cadastro na hora: cada pessoa da equipe (4 vendedores, caixa, ADM e
+-- suporte) cria a conta na tela do chat com nome + senha + setor
+-- (e-mail interno nome@chat.loja.local). O perfil nasce
 -- PENDENTE (ativo=false) e sem acesso a mensagens/anexos; o responsável
 -- confere quem é e ativa (ver fim deste arquivo). Para isso, no Supabase:
 -- Authentication > Providers > Email: signup LIGADO e Confirm email
@@ -15,7 +16,7 @@ create extension if not exists pgcrypto;
 create table if not exists public.chat_perfis (
   id uuid primary key references auth.users(id) on delete cascade,
   nome text not null,
-  papel text not null default 'vendedor' check (papel in ('vendedor','responsavel')),
+  papel text not null default 'vendedor' check (papel in ('vendedor','caixa','adm','suporte','responsavel')),
   ativo boolean not null default false,
   criado_em timestamptz not null default now()
 );
@@ -23,6 +24,11 @@ create table if not exists public.chat_perfis (
 -- Se a tabela já existia com default true, corrige: perfil novo nasce pendente.
 alter table public.chat_perfis alter column ativo set default false;
 alter table public.chat_perfis alter column papel set default 'vendedor';
+-- Setores novos em tabela já criada (idempotente): troca o check antigo
+-- (vendedor/responsavel) pelo novo. Não apaga perfil nenhum.
+alter table public.chat_perfis drop constraint if exists chat_perfis_papel_check;
+alter table public.chat_perfis add constraint chat_perfis_papel_check
+  check (papel in ('vendedor','caixa','adm','suporte','responsavel'));
 
 create table if not exists public.chat_salas (
   id text primary key,
@@ -118,7 +124,9 @@ create policy "chat_equipe_le_perfis" on public.chat_perfis
 create policy "chat_proprio_le_perfil" on public.chat_perfis
   for select to authenticated using (id = auth.uid());
 
--- Cadastro na hora: cria SÓ o próprio perfil, sempre pendente e vendedor.
+-- Cadastro na hora: cria SÓ o próprio perfil, sempre pendente, no setor
+-- escolhido (vendedor/caixa/adm/suporte). 'responsavel' NÃO entra aqui:
+-- ninguém se declara responsável; só o responsável promove depois.
 -- Não há policy de update para o usuário: ninguém se ativa nem se promove
 -- sozinho. Quem ativa é o responsável no SQL Editor/Table Editor.
 create policy "chat_proprio_cria_perfil_pendente" on public.chat_perfis
@@ -126,7 +134,7 @@ create policy "chat_proprio_cria_perfil_pendente" on public.chat_perfis
   with check (
     id = auth.uid()
     and ativo = false
-    and papel = 'vendedor'
+    and papel in ('vendedor','caixa','adm','suporte')
     and char_length(btrim(nome)) between 2 and 60
   );
 
@@ -216,15 +224,21 @@ end $$;
 -- select tablename from pg_tables where schemaname='public' and tablename like 'chat_%';
 
 -- ============================================================
--- LIBERAÇÃO (responsável): cada vendedor cria a conta na tela do chat
--- (nome + senha) e fica pendente. Confira pessoalmente quem é e ative:
+-- LIBERAÇÃO (responsável): cada pessoa cria a conta na tela do chat
+-- (nome + senha + setor: vendedor/caixa/adm/suporte) e fica pendente.
+-- Confira pessoalmente quem é e o setor, e ative um por um:
 --
 --   update public.chat_perfis set ativo = true
---   where nome = 'Carlos' and ativo = false;
+--   where nome = 'Carlos' and ativo = false;   -- repita trocando o nome
 --
--- Ou pelo Table Editor: chat_perfis > linha da pessoa > ativo = true.
--- Ver quem está esperando:
---   select nome, criado_em from public.chat_perfis where ativo = false;
+-- Se a pessoa escolheu o setor errado, corrija ao liberar, ex.:
+--   update public.chat_perfis set ativo = true, papel = 'caixa'
+--   where nome = 'Maria' and ativo = false;
+--
+-- Ou pelo Table Editor: chat_perfis > linha da pessoa > confira papel
+-- (vendedor/caixa/adm/suporte) > ativo = true.
+-- Ver quem está esperando (com o setor escolhido):
+--   select nome, papel, criado_em from public.chat_perfis where ativo = false;
 --
 -- PRIMEIRO responsável: crie sua conta na tela e rode uma vez:
 --   update public.chat_perfis

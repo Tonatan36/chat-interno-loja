@@ -95,9 +95,25 @@ export function caminhoAnexo(usuarioId, uuid, nome) {
   return `${usuarioId}/${uuid}-${nomeSeguroArquivo(nome)}`;
 }
 
-// Cadastro na hora: só nome + senha. O e-mail interno é gerado do nome e o
-// perfil nasce PENDENTE (ativo=false); quem libera é o responsável.
-export function validarCadastro(nome, senha) {
+// Setores da loja. 'responsavel' existe no banco, mas NÃO é escolhível no
+// cadastro (senão qualquer um se declararia responsável): só o responsável
+// promove pelo SQL/Table Editor depois de liberar a pessoa.
+export const PAPEIS = [
+  { id: 'vendedor', rotulo: 'Vendedor' },
+  { id: 'caixa', rotulo: 'Caixa' },
+  { id: 'adm', rotulo: 'ADM' },
+  { id: 'suporte', rotulo: 'Suporte' },
+  { id: 'responsavel', rotulo: 'Responsável' },
+];
+export const PAPEIS_CADASTRO = PAPEIS.filter(p => p.id !== 'responsavel');
+
+export function rotuloPapel(papel) {
+  return PAPEIS.find(p => p.id === papel)?.rotulo || 'Equipe';
+}
+
+// Cadastro na hora: nome + senha + setor. O e-mail interno é gerado do nome e
+// o perfil nasce PENDENTE (ativo=false); quem libera é o responsável.
+export function validarCadastro(nome, senha, papel = 'vendedor') {
   const nomeLimpo = String(nome || '').trim().replace(/\s+/g, ' ');
   if (nomeLimpo.length < 2 || nomeLimpo.length > 60) {
     return { ok: false, erro: 'Digite seu nome (de 2 a 60 caracteres).' };
@@ -107,9 +123,13 @@ export function validarCadastro(nome, senha) {
   if (String(senha || '').length < 8) {
     return { ok: false, erro: 'Crie uma senha com pelo menos 8 caracteres.' };
   }
-  return { ok: true, nome: nomeLimpo, email };
+  if (!PAPEIS_CADASTRO.some(p => p.id === papel)) {
+    return { ok: false, erro: 'Escolha seu setor: Vendedor, Caixa, ADM ou Suporte.' };
+  }
+  return { ok: true, nome: nomeLimpo, email, papel };
 }
 
-export function perfilPendente(nome) {
-  return { nome: String(nome || '').trim(), papel: 'vendedor', ativo: false };
+export function perfilPendente(nome, papel = 'vendedor') {
+  const setor = PAPEIS_CADASTRO.some(p => p.id === papel) ? papel : 'vendedor';
+  return { nome: String(nome || '').trim(), papel: setor, ativo: false };
 }
