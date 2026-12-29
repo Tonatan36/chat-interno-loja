@@ -3,7 +3,7 @@
 Chat separado para a equipe — 4 vendedores, caixa, ADM e suporte (login
 próprio ou **Criar conta** na hora com nome + setor + senha, com liberação
 do responsável; o setor aparece no perfil, no online e nas mensagens), salas **Geral / Balcão / Entregas / Avisos**, **chat privado 1 a 1** (lista EQUIPE, clicar na pessoa), **PWA instalável** no celular/PC,
-mensagens em tempo real, **anexo de foto/PDF/arquivo**, **áudio gravado no navegador (🎤)**, quem está online, bolinha de não lidas, **aviso sonoro + notificação (🔔 liga/desliga)**, **painel do responsável** (liberar/desativar/corrigir setor sem Supabase), **responder citando + reação 👍**, **fixar aviso no topo (📌 responsável)**, **foto de perfil privada** e **editar/apagar a própria mensagem**. Busca de conversa ficou fora por decisão do Ewerton (28/12/2026). Abre no PC e no celular
+mensagens em tempo real, **anexo de foto/PDF/arquivo**, **áudio gravado no navegador (🎤)**, quem está online, bolinha de não lidas, **aviso sonoro + notificação (🔔 liga/desliga)**, **painel do responsável** (liberar/desativar/corrigir setor sem Supabase), **responder citando + reação 👍**, **fixar aviso no topo (📌 responsável)**, **foto de perfil privada** e **editar/apagar a própria mensagem**, **“está digitando...”** (efêmero, sem gravar) e **confirmar leitura ✓/✓✓**. Busca de conversa ficou fora por decisão do Ewerton (28/12/2026). Abre no PC e no celular
 pelo navegador. Nada automático para cliente.
 
 **Estado:** preparado localmente, **não publicado** e sem Supabase conectado.
@@ -155,6 +155,19 @@ Quem já ativou: rodar o `supabase/schema.sql` atualizado inteiro de novo
 (idempotente, só objetos `chat_`) para painel, responder/reagir, fixar,
 foto e editar/apagar funcionarem. Sem rodar, o chat abre igual, mas essas
 ações são recusadas pelo banco e a tela avisa para rodar o SQL.
+
+## Digitando + confirmar leitura ✓✓ (rodar o SQL de novo)
+- **Está digitando...**: Broadcast efêmero em canal privado por conversa
+  (`chat-sala-<sala>` só equipe ativa; `chat-privado-<idA>-<idB>` só o par,
+  policies `chat_digitando_*` em `realtime.messages`). Nada é gravado no
+  banco; some em ~3,5 s, ao enviar, apagar o texto ou trocar de conversa.
+  Sem o SQL novo, o canal não entra e o chat segue sem o aviso.
+- **Confirmar leitura**: nas minhas mensagens, ✓ = enviado, ✓✓ = lido
+  (privado: pela pessoa; sala: por alguém, passe o mouse p/ ver quem e
+  quantos), ✓✓ azul = todos os outros ativos leram. Usa as leituras que já
+  existiam (`chat_leituras`/`chat_leituras_privadas`, agora no Realtime p/
+  atualizar ao vivo). RLS: leitura de sala a equipe vê (só horário);
+  leitura privada só os dois do par veem — terceiro não vê nada.
 
 ## Limites
 - Editar/apagar: só a própria mensagem (apagar é suave: vira “Mensagem apagada” e o anexo/áudio sai do bucket). Fixar/desfixar e painel: só o responsável, que não consegue se desativar/rebaixar pelo painel. Privado 1 a 1: só os dois leem/enviam/reagem (RLS), anexo/áudio privado idem; responder só cita mensagem da mesma conversa.

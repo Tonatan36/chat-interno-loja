@@ -334,11 +334,94 @@ test('bug Avisos/Minha foto: handlers antes da sessão e cache versionado', asyn
   }
   assert.doesNotMatch(app, /^if \(demo\) iniciarDemo\(\);/m);
   // Tela nova nunca pode rodar com JS/CSS antigos do cache (foi o bug real).
-  assert.match(html, /js\/app\.js\?v=5/);
-  assert.match(html, /style\.css\?v=5/);
-  assert.match(app, /from '\.\/utils\.js\?v=5'/);
-  assert.match(app, /from '\.\/config\.js\?v=5'/);
-  assert.match(sw, /chat-loja-casca-v5/);
-  assert.match(sw, /js\/app\.js\?v=5/);
+  assert.match(html, /js\/app\.js\?v=6/);
+  assert.match(html, /style\.css\?v=6/);
+  assert.match(app, /from '\.\/utils\.js\?v=6'/);
+  assert.match(app, /from '\.\/config\.js\?v=6'/);
+  assert.match(sw, /chat-loja-casca-v6/);
+  assert.match(sw, /js\/app\.js\?v=6/);
   assert.match(app, /updateViaCache: 'none'/);
+});
+
+test('digitando: tópico por conversa, payload válido e texto', async () => {
+  const { topicoDigitando, payloadDigitandoValido, textoDigitando } =
+    await import('../js/utils.js');
+  assert.equal(topicoDigitando({ tipo: 'sala', id: 'balcao' }, 'eu'), 'chat-sala-balcao');
+  assert.equal(topicoDigitando({ tipo: 'sala', id: 'x' }, 'eu'), null);
+  // Privado: mesmo tópico dos dois lados, ordenado; nunca para si mesmo.
+  assert.equal(topicoDigitando({ tipo: 'privado', id: 'bbb' }, 'aaa'),
+    'chat-privado-aaa-bbb');
+  assert.equal(topicoDigitando({ tipo: 'privado', id: 'aaa' }, 'bbb'),
+    'chat-privado-aaa-bbb');
+  assert.equal(topicoDigitando({ tipo: 'privado', id: 'eu' }, 'eu'), null);
+  // Payload: sala só da sala aberta; privado só de quem está aberto, para mim.
+  assert.equal(payloadDigitandoValido(
+    { autor_id: 'ana', sala: 'geral', para: null }, 'eu', { tipo: 'sala', id: 'geral' }), true);
+  assert.equal(payloadDigitandoValido(
+    { autor_id: 'ana', sala: 'balcao', para: null }, 'eu', { tipo: 'sala', id: 'geral' }), false);
+  assert.equal(payloadDigitandoValido(
+    { autor_id: 'ana', sala: null, para: 'eu' }, 'eu', { tipo: 'privado', id: 'ana' }), true);
+  assert.equal(payloadDigitandoValido(
+    { autor_id: 'ana', sala: null, para: 'carlos' }, 'eu', { tipo: 'privado', id: 'ana' }), false);
+  assert.equal(payloadDigitandoValido(
+    { autor_id: 'eu', sala: 'geral', para: null }, 'eu', { tipo: 'sala', id: 'geral' }), false);
+  assert.equal(textoDigitando([]), '');
+  assert.equal(textoDigitando(['Ana']), 'Ana está digitando...');
+  assert.equal(textoDigitando(['Ana', 'Carlos']), 'Ana e Carlos estão digitando...');
+  assert.equal(textoDigitando(['Ana', 'Carlos', 'Pedro', 'Maria']),
+    'Ana, Carlos e mais 2 estão digitando...');
+});
+
+test('confirmar leitura ✓✓: privado, sala parcial/total e só nas minhas', async () => {
+  const { confirmacaoLeitura } = await import('../js/utils.js');
+  const perfis = new Map([
+    ['eu', { nome: 'Eu', ativo: true }],
+    ['ana', { nome: 'Ana', ativo: true }],
+    ['carlos', { nome: 'Carlos', ativo: true }],
+    ['maria', { nome: 'Maria', ativo: false }],
+  ]);
+  const privada = { autor_id: 'eu', sala_id: null, destinatario_id: 'ana',
+    criado_em: '2026-12-28T15:00:00Z' };
+  assert.deepEqual(confirmacaoLeitura(privada, 'eu', {}, {}, perfis),
+    { nivel: 'enviado', simbolo: '✓', leitores: [], totalOutros: 1 });
+  assert.equal(confirmacaoLeitura(privada, 'eu', {},
+    { ana: '2026-12-28T14:59:00Z' }, perfis).nivel, 'enviado');
+  assert.deepEqual(confirmacaoLeitura(privada, 'eu', {},
+    { ana: '2026-12-28T15:01:00Z' }, perfis),
+    { nivel: 'lido', simbolo: '✓✓', leitores: ['ana'], totalOutros: 1 });
+  const sala = { autor_id: 'eu', sala_id: 'geral', destinatario_id: null,
+    criado_em: '2026-12-28T15:00:00Z' };
+  // Maria pendente não conta no total; Ana leu, Carlos não: parcial.
+  assert.deepEqual(confirmacaoLeitura(sala, 'eu',
+    { geral: { ana: '2026-12-28T15:02:00Z' } }, {}, perfis),
+    { nivel: 'lido-parcial', simbolo: '✓✓', leitores: ['ana'], totalOutros: 2 });
+  assert.equal(confirmacaoLeitura(sala, 'eu',
+    { geral: { ana: '2026-12-28T15:02:00Z', carlos: '2026-12-28T15:03:00Z' } },
+    {}, perfis).nivel, 'lido');
+  assert.equal(confirmacaoLeitura(sala, 'eu', {}, {}, perfis).simbolo, '✓');
+  // Mensagem dos outros e apagada: sem tick.
+  assert.equal(confirmacaoLeitura({ ...sala, autor_id: 'ana' }, 'eu', {}, {}, perfis), null);
+  assert.equal(confirmacaoLeitura({ ...sala, apagado_em: 'x' }, 'eu', {}, {}, perfis), null);
+});
+
+test('digitando + ✓✓: canal privado no SQL, leituras sem vazar privado', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const schema = await readFile(new URL('../supabase/schema.sql', import.meta.url), 'utf8');
+  const app = await readFile(new URL('../js/app.js', import.meta.url), 'utf8');
+  const html = await readFile(new URL('../index.html', import.meta.url), 'utf8');
+  assert.match(schema, /chat_pode_canal_digitando/);
+  assert.match(schema, /chat_digitando_recebe[\s\S]*?realtime\.messages/);
+  assert.match(schema, /chat_digitando_envia[\s\S]*?realtime\.topic\(\)/);
+  assert.match(schema, /substring\(p_topico from 14 for 36\) = auth\.uid\(\)::text/);
+  // Sala: equipe lê leituras; privado: só os dois do par.
+  assert.match(schema, /chat_dono_le_leituras" on public\.chat_leituras\s*\n\s*for select to authenticated using \(public\.chat_eh_equipe\(\)\)/);
+  assert.match(schema, /chat_dono_le_leituras_privadas[\s\S]*?usuario_id = auth\.uid\(\) or outro_id = auth\.uid\(\)/);
+  assert.match(schema, /'chat_leituras','chat_leituras_privadas'/);
+  assert.ok(html.includes('id="digitandoBar"'));
+  assert.match(app, /private: true, broadcast: \{ self: false \}/);
+  assert.match(app, /event: 'digitando'/);
+  assert.match(app, /table: 'chat_leituras_privadas'/);
+  assert.match(app, /confirmacaoLeitura/);
+  // Digitando não grava: nenhum insert/update ligado a ele.
+  assert.doesNotMatch(app, /digitando[\s\S]{0,200}\.insert\(/);
 });

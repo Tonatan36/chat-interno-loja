@@ -310,3 +310,64 @@ export function ordenarPerfisPainel(perfis) {
     Number(Boolean(a.ativo)) - Number(Boolean(b.ativo))
     || String(a.nome).localeCompare(String(b.nome), 'pt-BR'));
 }
+
+// --- Digitando (efêmero) + confirmar leitura ✓✓ ---
+// Digitando NÃO grava nada: vai por Broadcast em canal privado por conversa
+// (sala: chat-sala-<id>; privado: chat-privado-<idA>-<idB> ordenado). O SQL
+// autoriza o canal só para a equipe (sala) ou só para o par (privado), então
+// terceiro não recebe nem o "está digitando" de conversa alheia.
+export function topicoDigitando(conversa, meuId) {
+  if (conversa?.tipo === 'privado') {
+    if (!conversa.id || !meuId || conversa.id === meuId) return null;
+    const [a, b] = [String(meuId), String(conversa.id)].sort();
+    return `chat-privado-${a}-${b}`;
+  }
+  if (!SALAS.some(s => s.id === conversa?.id)) return null;
+  return `chat-sala-${conversa.id}`;
+}
+
+// Payload do broadcast confere com a conversa aberta? (defesa extra no cliente:
+// privado só mostra se for para mim, de quem está aberto; sala só daquela sala)
+export function payloadDigitandoValido(payload, meuId, conversa) {
+  if (!payload?.autor_id || payload.autor_id === meuId) return false;
+  if (conversa?.tipo === 'privado') {
+    return payload.autor_id === conversa.id && payload.para === meuId && !payload.sala;
+  }
+  return payload.sala === conversa?.id && !payload.para;
+}
+
+export function textoDigitando(nomes) {
+  const lista = [...new Set((nomes || []).filter(Boolean))];
+  if (!lista.length) return '';
+  if (lista.length === 1) return `${lista[0]} está digitando...`;
+  if (lista.length === 2) return `${lista[0]} e ${lista[1]} estão digitando...`;
+  return `${lista[0]}, ${lista[1]} e mais ${lista.length - 2} estão digitando...`;
+}
+
+// ✓ enviado · ✓✓ lido por alguém (sala) / pela pessoa (privado) ·
+// ✓✓ azul (nivel 'lido') quando TODOS os outros ativos leram.
+// leiturasSalasOutros: { salaId: { usuarioId: iso } }
+// leiturasPrivadasOutros: { usuarioId: iso } = última leitura daquela pessoa
+// na conversa privada COMIGO (o RLS só entrega a linha aos dois do par).
+// perfis: Map id->{nome,ativo} ou objeto simples.
+export function confirmacaoLeitura(m, meuId, leiturasSalasOutros = {},
+  leiturasPrivadasOutros = {}, perfis = new Map()) {
+  if (!m || m.autor_id !== meuId || m.apagado_em) return null;
+  const criado = new Date(m.criado_em).getTime();
+  const leuDepois = iso => Boolean(iso) && new Date(iso).getTime() >= criado;
+  const entradas = perfis instanceof Map ? [...perfis.entries()]
+    : Object.entries(perfis || {});
+  if (ehPrivada(m)) {
+    const lido = leuDepois(leiturasPrivadasOutros?.[m.destinatario_id]);
+    return { nivel: lido ? 'lido' : 'enviado', simbolo: lido ? '✓✓' : '✓',
+      leitores: lido ? [m.destinatario_id] : [], totalOutros: 1 };
+  }
+  const outrosAtivos = entradas
+    .filter(([id, p]) => id !== meuId && p?.ativo !== false).map(([id]) => id);
+  const daSala = leiturasSalasOutros?.[m.sala_id] || {};
+  const leitores = outrosAtivos.filter(id => leuDepois(daSala[id]));
+  const nivel = !leitores.length ? 'enviado'
+    : leitores.length >= outrosAtivos.length ? 'lido' : 'lido-parcial';
+  return { nivel, simbolo: nivel === 'enviado' ? '✓' : '✓✓',
+    leitores, totalOutros: outrosAtivos.length };
+}

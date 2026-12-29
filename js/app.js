@@ -1,12 +1,13 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
-import { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY } from './config.js?v=5';
+import { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY } from './config.js?v=6';
 import { SALAS, emailDoNome, validarMensagem, contarNaoLidas, horaCurta,
   validarAnexo, formatarTamanho, caminhoAnexo, validarCadastro, perfilPendente, rotuloPapel,
   escolherMimeAudio, mimeBaseAudio, nomeArquivoAudio, ehAudio, formatarDuracao,
   mensagensDaConversa, contarNaoLidasPrivadas, destinoMensagem, PAPEIS,
   validarFotoPerfil, deveAvisar, tituloAviso, corpoAviso, resumoReacao,
   mensagemFixada, textoCitacao, podeEditarMensagem, ordenarPerfisPainel,
-  REACAO_EMOJI } from './utils.js?v=5';
+  REACAO_EMOJI, topicoDigitando, payloadDigitandoValido, textoDigitando,
+  confirmacaoLeitura } from './utils.js?v=6';
 
 const $ = id => document.getElementById(id);
 const demo = new URLSearchParams(location.search).has('demo');
@@ -18,6 +19,8 @@ let conversaAtual = { tipo: 'sala', id: 'geral' }; // ou { tipo:'privado', id: p
 let mensagens = [];         // últimas mensagens de todas as salas (p/ não lidas)
 let leituras = {};          // sala_id -> ISO
 let leiturasPrivadas = {};  // pessoa_id -> ISO
+let leiturasSalasOutros = {};    // sala_id -> { usuario_id -> ISO } (✓✓ da sala)
+let leiturasPrivadasOutros = {}; // usuario_id -> ISO, leitura dele no privado comigo (✓✓)
 let onlineIds = new Set();  // ids presentes (Presence)
 let perfis = new Map();     // id -> { nome, papel }
 let canal = null;
@@ -38,6 +41,11 @@ let fotoUrls = new Map();
 let respondendoA = null;
 let editando = null;
 let avisoLigado = localStorage.getItem('chat-avisos') === '1';
+let canalDigitando = null;  // canal privado da conversa aberta (broadcast efêmero)
+let digitandoPor = new Map(); // autor_id -> nome, quem está digitando aqui
+let digitandoTimers = new Map();
+let ultimoDigitandoEnviado = 0;
+let euDigitando = false;
 let audioCtx = null; // 5 min: para sozinho p/ não passar de 10 MB
 
 const DEMO_MSGS = [
@@ -228,6 +236,32 @@ function acoesMensagem(m) {
   return linha;
 }
 
+function ticksEl(m) {
+  const conf = confirmacaoLeitura(m, eu.id, leiturasSalasOutros,
+    leiturasPrivadasOutros, perfis);
+  if (!conf) return null;
+  const span = document.createElement('span');
+  span.className = `ticks ${conf.nivel}`;
+  span.dataset.ticksId = m.id;
+  span.textContent = ` ${conf.simbolo}`;
+  const nomes = conf.leitores.map(id => perfis.get(id)?.nome || 'Equipe');
+  span.title = conf.nivel === 'enviado' ? 'Enviado, ainda não lido'
+    : conf.totalOutros > 1
+      ? `Lido por ${nomes.join(', ')} (${conf.leitores.length}/${conf.totalOutros})`
+      : `Lido por ${nomes.join(', ')}`;
+  span.setAttribute('aria-label', span.title);
+  return span;
+}
+
+// Atualiza só os ✓✓ na tela (sem redesenhar: não corta áudio/anexo aberto).
+function atualizarTicks() {
+  for (const span of document.querySelectorAll('[data-ticks-id]')) {
+    const m = mensagens.find(x => x.id === span.dataset.ticksId);
+    const novo = m && ticksEl(m);
+    if (novo) span.replaceWith(novo);
+  }
+}
+
 function desenharMensagens(manterScroll = false) {
   const box = $('mensagens');
   const scrollAntes = box.scrollTop;
@@ -246,6 +280,8 @@ function desenharMensagens(manterScroll = false) {
     autorLinha.append(avatarEl(m.autor_id, perfilAutor || { nome: nomeAutor }), autor);
     const hora = document.createElement('time');
     hora.textContent = (m.hora || horaCurta(m.criado_em)) + (m.editado_em && !m.apagado_em ? ' · editado' : '');
+    const ticks = ticksEl(m);
+    if (ticks) hora.append(ticks);
     top.append(autorLinha, hora);
     div.append(top);
     if (m.responde_a) {
@@ -378,17 +414,23 @@ async function marcarConversaAtualLida() {
 
 async function trocarSala(salaId) {
   cancelarRespostaEdicao();
+  enviarDigitando(false);
   conversaAtual = { tipo: 'sala', id: salaId };
+  limparDigitando();
   atualizarCabecalho();
   desenharMensagens();
+  assinarDigitando();
   await marcarConversaAtualLida();
 }
 
 async function trocarPrivado(pessoaId) {
   cancelarRespostaEdicao();
+  enviarDigitando(false);
   conversaAtual = { tipo: 'privado', id: pessoaId };
+  limparDigitando();
   atualizarCabecalho();
   desenharMensagens();
+  assinarDigitando();
   await marcarConversaAtualLida();
 }
 
@@ -420,13 +462,20 @@ async function carregarTudo() {
     { nome: p.nome, papel: p.papel, ativo: p.ativo, foto_path: p.foto_path }]));
   const [{ data: listaLeituras }, { data: listaLeiturasPrivadas }, { data: listaReacoes }] =
     await Promise.all([
-      supabase.from('chat_leituras').select('*').eq('usuario_id', eu.id),
-      supabase.from('chat_leituras_privadas').select('*').eq('usuario_id', eu.id),
+      supabase.from('chat_leituras').select('*'),
+      supabase.from('chat_leituras_privadas').select('*'),
       supabase.from('chat_reacoes').select('*'),
     ]);
-  leituras = Object.fromEntries((listaLeituras || []).map(l => [l.sala_id, l.ultima_leitura_em]));
-  leiturasPrivadas = Object.fromEntries(
-    (listaLeiturasPrivadas || []).map(l => [l.outro_id, l.ultima_leitura_em]));
+  leituras = {}; leiturasSalasOutros = {};
+  for (const l of listaLeituras || []) {
+    if (l.usuario_id === eu.id) leituras[l.sala_id] = l.ultima_leitura_em;
+    else (leiturasSalasOutros[l.sala_id] ??= {})[l.usuario_id] = l.ultima_leitura_em;
+  }
+  leiturasPrivadas = {}; leiturasPrivadasOutros = {};
+  for (const l of listaLeiturasPrivadas || []) {
+    if (l.usuario_id === eu.id) leiturasPrivadas[l.outro_id] = l.ultima_leitura_em;
+    else if (l.outro_id === eu.id) leiturasPrivadasOutros[l.usuario_id] = l.ultima_leitura_em;
+  }
   reacoes = listaReacoes || [];
   await carregarFotos();
 }
@@ -460,6 +509,20 @@ function assinarRealtime() {
           && r.usuario_id === payload.old.usuario_id));
       }
       desenharMensagens(true);
+    })
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'chat_leituras' }, payload => {
+      const l = payload.new;
+      if (!l?.usuario_id || l.usuario_id === eu.id) return;
+      (leiturasSalasOutros[l.sala_id] ??= {})[l.usuario_id] = l.ultima_leitura_em;
+      atualizarTicks();
+    })
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'chat_leituras_privadas' }, payload => {
+      const l = payload.new;
+      // RLS: linha privada só chega aos dois do par; aqui só interessa a
+      // leitura do outro na conversa comigo (meu ✓✓).
+      if (!l?.usuario_id || l.usuario_id === eu.id || l.outro_id !== eu.id) return;
+      leiturasPrivadasOutros[l.usuario_id] = l.ultima_leitura_em;
+      atualizarTicks();
     })
     .on('postgres_changes', { event: '*', schema: 'public', table: 'chat_perfis' }, async payload => {
       const p = payload.new;
@@ -532,6 +595,7 @@ async function entrarComSessao(user) {
   desenharMensagens();
   atualizarNaoLidas();
   assinarRealtime();
+  assinarDigitando();
   await marcarConversaAtualLida();
 }
 
@@ -549,6 +613,9 @@ function iniciarDemo() {
     ['demo-Maria', { nome: 'Maria', papel: 'vendedor', ativo: false, foto_path: null }],
   ]);
   mensagens[0].fixado = true;
+  const agoraDemo = new Date(Date.now() + 60000).toISOString();
+  leiturasSalasOutros = { geral: { 'demo-Carlos': agoraDemo, 'demo-Ana': agoraDemo } };
+  leiturasPrivadasOutros = {};
   reacoes = [{ mensagem_id: 'demo-0', usuario_id: 'demo-Ana', emoji: REACAO_EMOJI }];
   onlineIds = new Set(perfis.keys());
   mensagens.push({ id: 'demo-privada', sala_id: null, destinatario_id: eu.id,
@@ -734,6 +801,7 @@ $('enviarForm').addEventListener('submit', async ev => {
   if (editando) { await salvarEdicao(v.texto); return; }
   if (!v.texto && !anexoPendente) return;
   const arquivo = anexoPendente;
+  enviarDigitando(false);
   $('texto').value = '';
   limparAnexoPendente();
   const ok = await enviarMensagem(v.texto, arquivo);
@@ -839,10 +907,12 @@ $('audioEnviar').addEventListener('click', async () => {
   const ok = await enviarMensagem(v.texto, arquivo);
   $('audioEnviar').disabled = false;
   $('audioCancelar').disabled = false;
-  if (ok) { $('texto').value = ''; cancelarRespostaEdicao(); esconderBarraAudio(); }
+  if (ok) { enviarDigitando(false); $('texto').value = ''; cancelarRespostaEdicao(); esconderBarraAudio(); }
 });
 
 $('sairBtn').addEventListener('click', async () => {
+  enviarDigitando(false);
+  if (canalDigitando && supabase) await supabase.removeChannel(canalDigitando);
   if (canal) await supabase.removeChannel(canal);
   if (supabase) await supabase.auth.signOut();
   location.reload();
@@ -1094,6 +1164,83 @@ $('painelFechar').addEventListener('click', () => { $('painelView').hidden = tru
 $('painelView').addEventListener('click', ev => {
   if (ev.target === $('painelView')) $('painelView').hidden = true;
 });
+
+// --- Digitando (efêmero, sem gravar) ---
+// Canal PRIVADO por conversa: sala só equipe ativa, privado só o par
+// (policy chat_digitando_* no SQL). Sem o SQL novo o canal não entra e o
+// chat segue normal, só sem o aviso de digitando.
+function desenharDigitando() {
+  const bar = $('digitandoBar');
+  if (!bar) return;
+  const texto = textoDigitando([...digitandoPor.values()]);
+  bar.textContent = texto;
+  bar.hidden = !texto;
+}
+
+function limparDigitando() {
+  digitandoPor.clear();
+  for (const t of digitandoTimers.values()) clearTimeout(t);
+  digitandoTimers.clear();
+  desenharDigitando();
+}
+
+function receberDigitando(payload) {
+  if (!payloadDigitandoValido(payload, eu.id, conversaAtual)) return;
+  const id = payload.autor_id;
+  clearTimeout(digitandoTimers.get(id));
+  if (!payload.digitando) {
+    digitandoPor.delete(id);
+    digitandoTimers.delete(id);
+  } else {
+    digitandoPor.set(id, payload.nome || perfis.get(id)?.nome || 'Alguém');
+    digitandoTimers.set(id, setTimeout(() => {
+      digitandoPor.delete(id);
+      digitandoTimers.delete(id);
+      desenharDigitando();
+    }, 3500));
+  }
+  desenharDigitando();
+}
+
+async function assinarDigitando() {
+  if (!supabase || !eu || demo) return;
+  const topico = topicoDigitando(conversaAtual, eu.id);
+  if (!topico) return;
+  const anterior = canalDigitando;
+  canalDigitando = null;
+  if (anterior) await supabase.removeChannel(anterior).catch(() => null);
+  const { data } = await supabase.auth.getSession().catch(() => ({ data: null }));
+  if (data?.session?.access_token) {
+    await supabase.realtime.setAuth(data.session.access_token).catch(() => null);
+  }
+  // Conversa pode ter trocado enquanto esperava: não assina canal velho.
+  if (topicoDigitando(conversaAtual, eu.id) !== topico) return;
+  canalDigitando = supabase.channel(topico,
+    { config: { private: true, broadcast: { self: false } } })
+    .on('broadcast', { event: 'digitando' }, ({ payload }) => receberDigitando(payload))
+    .subscribe();
+}
+
+function enviarDigitando(digitando) {
+  if (!canalDigitando || !eu) { euDigitando = false; return; }
+  if (!digitando && !euDigitando) return;
+  euDigitando = digitando;
+  canalDigitando.send({ type: 'broadcast', event: 'digitando', payload: {
+    autor_id: eu.id, nome: eu.nome, digitando,
+    sala: conversaAtual.tipo === 'sala' ? conversaAtual.id : null,
+    para: conversaAtual.tipo === 'privado' ? conversaAtual.id : null,
+  } }).catch(() => null);
+}
+
+$('texto').addEventListener('input', () => {
+  if (!eu || demo) return;
+  if (!$('texto').value.trim()) { enviarDigitando(false); return; }
+  const agora = Date.now();
+  if (agora - ultimoDigitandoEnviado < 2000) return;
+  ultimoDigitandoEnviado = agora;
+  enviarDigitando(true);
+});
+$('texto').addEventListener('blur', () => enviarDigitando(false));
 
 // --- PWA instalável ---
 // Service worker guarda SÓ a casca (HTML/CSS/JS/ícones); mensagem, anexo,

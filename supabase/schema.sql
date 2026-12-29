@@ -238,6 +238,25 @@ $$;
 revoke all on function public.chat_pode_ler_anexo(text) from public, anon;
 grant execute on function public.chat_pode_ler_anexo(text) to authenticated;
 
+-- Canal privado do "está digitando" (Broadcast efêmero, nada gravado):
+-- sala = chat-sala-<sala> só p/ equipe ativa; privado =
+-- chat-privado-<uuidA>-<uuidB> só p/ um dos dois do par. Terceiro não
+-- entra no canal e não recebe nem o aviso de digitando alheio.
+create or replace function public.chat_pode_canal_digitando(p_topico text)
+returns boolean
+language sql stable security definer set search_path = public
+as $$
+  select public.chat_eh_equipe() and (
+    p_topico in ('chat-sala-geral','chat-sala-balcao',
+                 'chat-sala-entregas','chat-sala-avisos')
+    or (p_topico ~ '^chat-privado-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+        and (substring(p_topico from 14 for 36) = auth.uid()::text
+             or substring(p_topico from 51 for 36) = auth.uid()::text))
+  );
+$$;
+revoke all on function public.chat_pode_canal_digitando(text) from public, anon;
+grant execute on function public.chat_pode_canal_digitando(text) to authenticated;
+
 -- Proteção de colunas (RLS não limita coluna): pelo app, ninguém muda o
 -- próprio ativo/papel/nome; só o responsável libera/desativa/corrige setor
 -- (e não consegue se desativar/rebaixar, para não trancar o painel).
@@ -423,8 +442,10 @@ create policy "chat_equipe_reage" on public.chat_reacoes
 create policy "chat_dono_remove_reacao" on public.chat_reacoes
   for delete to authenticated using (usuario_id = auth.uid());
 
+-- Confirmar leitura ✓✓ da sala: equipe ativa lê a última leitura de todos
+-- nas salas (só horário, sem conteúdo). Gravar continua só a própria.
 create policy "chat_dono_le_leituras" on public.chat_leituras
-  for select to authenticated using (usuario_id = auth.uid() and public.chat_eh_equipe());
+  for select to authenticated using (public.chat_eh_equipe());
 
 create policy "chat_dono_grava_leituras" on public.chat_leituras
   for insert to authenticated
@@ -435,8 +456,12 @@ create policy "chat_dono_atualiza_leituras" on public.chat_leituras
   using (usuario_id = auth.uid() and public.chat_eh_equipe())
   with check (usuario_id = auth.uid() and public.chat_eh_equipe());
 
+-- Confirmar leitura ✓✓ do privado: a linha só é visível aos DOIS do par
+-- (quem leu e com quem), então o autor vê o ✓✓ e terceiro não vê nada.
 create policy "chat_dono_le_leituras_privadas" on public.chat_leituras_privadas
-  for select to authenticated using (usuario_id = auth.uid() and public.chat_eh_equipe());
+  for select to authenticated using (
+    public.chat_eh_equipe()
+    and (usuario_id = auth.uid() or outro_id = auth.uid()));
 
 create policy "chat_dono_grava_leituras_privadas" on public.chat_leituras_privadas
   for insert to authenticated
@@ -498,11 +523,26 @@ create policy "chat_dono_apaga_anexo" on storage.objects
     and (storage.foldername(name))[1] = auth.uid()::text
   );
 
+-- Digitando: autoriza o canal privado (Broadcast/Presence) só nos tópicos
+-- chat-sala-*/chat-privado-* de quem pode estar neles. Policy permissiva
+-- restrita a esses tópicos: não abre canal de outro sistema do projeto.
+drop policy if exists "chat_digitando_recebe" on realtime.messages;
+drop policy if exists "chat_digitando_envia" on realtime.messages;
+create policy "chat_digitando_recebe" on realtime.messages
+  for select to authenticated
+  using (extension in ('broadcast','presence')
+         and public.chat_pode_canal_digitando(realtime.topic()));
+create policy "chat_digitando_envia" on realtime.messages
+  for insert to authenticated
+  with check (extension in ('broadcast','presence')
+         and public.chat_pode_canal_digitando(realtime.topic()));
+
 -- Realtime das mensagens (idempotente: só adiciona se ainda não estiver).
+-- Leituras entram p/ o ✓✓ atualizar ao vivo (RLS limita quem recebe).
 do $$
 declare t text;
 begin
-  foreach t in array array['chat_mensagens','chat_reacoes','chat_perfis'] loop
+  foreach t in array array['chat_mensagens','chat_reacoes','chat_perfis','chat_leituras','chat_leituras_privadas'] loop
     if not exists (
       select 1 from pg_publication_tables
       where pubname = 'supabase_realtime'
