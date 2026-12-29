@@ -1,7 +1,8 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
 import { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY } from './config.js';
 import { SALAS, emailDoNome, validarMensagem, contarNaoLidas, horaCurta,
-  validarAnexo, formatarTamanho, caminhoAnexo, validarCadastro, perfilPendente, rotuloPapel } from './utils.js';
+  validarAnexo, formatarTamanho, caminhoAnexo, validarCadastro, perfilPendente, rotuloPapel,
+  escolherMimeAudio, mimeBaseAudio, nomeArquivoAudio, ehAudio, formatarDuracao } from './utils.js';
 
 const $ = id => document.getElementById(id);
 const demo = new URLSearchParams(location.search).has('demo');
@@ -17,6 +18,15 @@ let canal = null;
 let anexoPendente = null;   // File escolhido, aguardando enviar
 let modoAuth = 'entrar';    // 'entrar' | 'criar'
 let usuarioPendente = null; // user Auth aguardando liberação (sem acesso ao chat)
+let gravador = null;        // MediaRecorder em uso
+let gravacaoStream = null;  // microfone aberto (fechar sempre ao parar/cancelar)
+let gravacaoPartes = [];
+let gravacaoCancelada = false;
+let audioGravado = null;    // File pronto, aguardando Enviar/Cancelar
+let audioPreviewUrl = null;
+let audioTimer = null;
+let audioSegundos = 0;
+const AUDIO_MAX_SEGUNDOS = 300; // 5 min: para sozinho p/ não passar de 10 MB
 
 const DEMO_MSGS = [
   ['Carlos', 'vendedor', 'Pedido 126190 saiu para entrega, bairro Água Fria.', '15:42'],
@@ -106,6 +116,7 @@ function desenharMensagens() {
 
 
 function iconeAnexo(tipo) {
+  if (ehAudio(tipo)) return '🎤';
   if (String(tipo).startsWith('image/')) return '🖼️';
   if (tipo === 'application/pdf') return '📄';
   return '📎';
@@ -120,23 +131,45 @@ function cartaoAnexo(m) {
   meta.textContent = formatarTamanho(m.anexo_tamanho);
   info.append(nome, meta);
   const btn = document.createElement('button'); btn.type = 'button';
-  btn.textContent = String(m.anexo_tipo).startsWith('image/') ? 'Ver foto' : 'Abrir';
+  btn.textContent = ehAudio(m.anexo_tipo) ? '▶ Ouvir'
+    : String(m.anexo_tipo).startsWith('image/') ? 'Ver foto' : 'Abrir';
   btn.onclick = () => abrirAnexo(m, btn, card);
   card.append(icone, info, btn);
   return card;
 }
 
 // Anexo é privado: só abre com link assinado temporário (5 min), gerado na hora.
+function mostrarPlayerAudio(card, btn, url) {
+  let player = card.querySelector('audio');
+  if (!player) {
+    player = document.createElement('audio');
+    player.controls = true;
+    player.preload = 'metadata';
+    card.append(player);
+  }
+  player.src = url;
+  btn.textContent = '▶ Ouvir';
+  player.play().catch(() => { /* usuário aperta o play do player */ });
+}
+
 async function abrirAnexo(m, btn, card) {
-  if (m.anexo_url_local) { window.open(m.anexo_url_local, '_blank', 'noopener'); return; }
+  if (m.anexo_url_local) {
+    if (ehAudio(m.anexo_tipo)) mostrarPlayerAudio(card, btn, m.anexo_url_local);
+    else window.open(m.anexo_url_local, '_blank', 'noopener');
+    return;
+  }
   if (!supabase || !m.anexo_path) return;
   btn.disabled = true; btn.textContent = 'Abrindo...';
   const { data, error } = await supabase.storage
     .from('chat-anexos').createSignedUrl(m.anexo_path, 300);
   btn.disabled = false;
-  btn.textContent = String(m.anexo_tipo).startsWith('image/') ? 'Ver foto' : 'Abrir';
+  btn.textContent = ehAudio(m.anexo_tipo) ? '▶ Ouvir'
+    : String(m.anexo_tipo).startsWith('image/') ? 'Ver foto' : 'Abrir';
   if (error || !data?.signedUrl) { alert('Não foi possível abrir o anexo. Tente de novo.'); return; }
-  if (String(m.anexo_tipo).startsWith('image/') && !card.querySelector('img')) {
+  if (ehAudio(m.anexo_tipo)) {
+    // Player na própria mensagem, com o link assinado temporário (5 min).
+    mostrarPlayerAudio(card, btn, data.signedUrl);
+  } else if (String(m.anexo_tipo).startsWith('image/') && !card.querySelector('img')) {
     const img = document.createElement('img');
     img.className = 'anexo-thumb'; img.alt = m.anexo_nome; img.src = data.signedUrl;
     card.after(img);
@@ -267,6 +300,9 @@ function iniciarDemo() {
   mensagens.push({ id: 'demo-anexo', sala_id: 'geral', autor_id: 'demo-Ana', autor_nome: 'Ana',
     texto: 'Segue a foto do romaneio assinado.', hora: '15:50', autor_papel: 'caixa', criado_em: new Date().toISOString(),
     anexo_nome: 'romaneio-assinado.jpg', anexo_tipo: 'image/jpeg', anexo_tamanho: 482000 });
+  mensagens.push({ id: 'demo-audio', sala_id: 'geral', autor_id: 'demo-Carlos', autor_nome: 'Carlos',
+    texto: '', hora: '15:51', autor_papel: 'vendedor', criado_em: new Date().toISOString(),
+    anexo_nome: 'audio-20261228-155100.webm', anexo_tipo: 'audio/webm', anexo_tamanho: 68400 });
   desenharSalas({ balcao: 2, avisos: 1 });
   desenharMensagens();
 }
@@ -377,6 +413,45 @@ $('anexoInput').addEventListener('change', () => {
 
 $('anexoRemover').addEventListener('click', limparAnexoPendente);
 
+// Envia texto e/ou arquivo (anexo do clipe ou áudio gravado) para a sala atual.
+async function enviarMensagem(texto, arquivo) {
+  if (demo) {
+    mensagens.push({ id: crypto.randomUUID(), sala_id: salaAtual, autor_id: eu.id,
+      autor_nome: eu.nome, texto, criado_em: new Date().toISOString(),
+      ...(arquivo ? { anexo_nome: arquivo.name, anexo_tipo: arquivo.type,
+        anexo_tamanho: arquivo.size, anexo_url_local: URL.createObjectURL(arquivo) } : {}) });
+    desenharMensagens();
+    return true;
+  }
+  $('enviarBtn').disabled = true;
+  $('enviarBtn').textContent = arquivo ? 'Enviando...' : 'Enviar ➤';
+  let caminho = null;
+  try {
+    let anexo = {};
+    if (arquivo) {
+      caminho = caminhoAnexo(eu.id, crypto.randomUUID(), arquivo.name);
+      const { error: erroUpload } = await supabase.storage
+        .from('chat-anexos')
+        .upload(caminho, arquivo, { contentType: mimeBaseAudio(arquivo.type) || arquivo.type, upsert: false });
+      if (erroUpload) throw erroUpload;
+      anexo = { anexo_path: caminho, anexo_nome: arquivo.name,
+        anexo_tipo: mimeBaseAudio(arquivo.type) || arquivo.type, anexo_tamanho: arquivo.size };
+    }
+    const { error } = await supabase.from('chat_mensagens')
+      .insert({ sala_id: salaAtual, autor_id: eu.id, texto: texto || null, ...anexo });
+    if (error) throw error;
+    return true; // a mensagem aparece pelo Realtime
+  } catch {
+    // Se a mensagem não gravou, apaga o arquivo para não ficar órfão no bucket.
+    if (caminho) await supabase.storage.from('chat-anexos').remove([caminho]);
+    alert('Não foi possível enviar. Confira a conexão e tente de novo.');
+    return false;
+  } finally {
+    $('enviarBtn').disabled = false;
+    $('enviarBtn').textContent = 'Enviar ➤';
+  }
+}
+
 $('enviarForm').addEventListener('submit', async ev => {
   ev.preventDefault();
   const textoDigitado = $('texto').value.trim();
@@ -386,43 +461,109 @@ $('enviarForm').addEventListener('submit', async ev => {
   const arquivo = anexoPendente;
   $('texto').value = '';
   limparAnexoPendente();
+  const ok = await enviarMensagem(v.texto, arquivo);
+  if (!ok && v.texto) $('texto').value = v.texto;
+});
 
-  if (demo) {
-    mensagens.push({ id: crypto.randomUUID(), sala_id: salaAtual, autor_id: eu.id,
-      autor_nome: eu.nome, texto: v.texto, criado_em: new Date().toISOString(),
-      ...(arquivo ? { anexo_nome: arquivo.name, anexo_tipo: arquivo.type,
-        anexo_tamanho: arquivo.size, anexo_url_local: URL.createObjectURL(arquivo) } : {}) });
-    desenharMensagens();
+// --- Áudio: 🎤 grava no navegador (MediaRecorder), Parar mostra o player
+// para conferir, Enviar manda como anexo privado, Cancelar descarta.
+// Chrome/Android grava webm/opus; iPhone/Safari grava mp4 (m4a). Exige
+// HTTPS (GitHub Pages já é) e permissão do microfone.
+function fecharMicrofone() {
+  gravacaoStream?.getTracks().forEach(t => t.stop());
+  gravacaoStream = null;
+  clearInterval(audioTimer);
+  audioTimer = null;
+}
+
+function esconderBarraAudio() {
+  $('audioBar').hidden = true;
+  $('audioPreview').hidden = true;
+  $('audioPreview').removeAttribute('src');
+  $('audioParar').hidden = false;
+  $('audioEnviar').hidden = true;
+  $('audioEstado').hidden = false;
+  if (audioPreviewUrl) URL.revokeObjectURL(audioPreviewUrl);
+  audioPreviewUrl = null;
+  audioGravado = null;
+}
+
+async function comecarGravacao() {
+  if (gravador || audioGravado) return;
+  if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+    alert('Este navegador não grava áudio aqui. Use Chrome/Android ou Safari atualizado, no link https do chat.');
     return;
   }
-
-  $('enviarBtn').disabled = true;
-  $('enviarBtn').textContent = arquivo ? 'Enviando anexo...' : 'Enviar ➤';
-  let caminho = null;
   try {
-    let anexo = {};
-    if (arquivo) {
-      caminho = caminhoAnexo(eu.id, crypto.randomUUID(), arquivo.name);
-      const { error: erroUpload } = await supabase.storage
-        .from('chat-anexos')
-        .upload(caminho, arquivo, { contentType: arquivo.type, upsert: false });
-      if (erroUpload) throw erroUpload;
-      anexo = { anexo_path: caminho, anexo_nome: arquivo.name,
-        anexo_tipo: arquivo.type, anexo_tamanho: arquivo.size };
-    }
-    const { error } = await supabase.from('chat_mensagens')
-      .insert({ sala_id: salaAtual, autor_id: eu.id, texto: v.texto || null, ...anexo });
-    if (error) throw error;
-    // a mensagem aparece pelo Realtime
+    gravacaoStream = await navigator.mediaDevices.getUserMedia({ audio: true });
   } catch {
-    // Se a mensagem não gravou, apaga o arquivo para não ficar órfão no bucket.
-    if (caminho) await supabase.storage.from('chat-anexos').remove([caminho]);
-    alert('Não foi possível enviar. Confira a conexão e tente de novo.');
-    if (v.texto) $('texto').value = v.texto;
-  } finally {
-    $('enviarBtn').disabled = false;
-    $('enviarBtn').textContent = 'Enviar ➤';
+    alert('Microfone não liberado. Permita o microfone para este site e tente de novo.');
+    return;
   }
+  const mime = escolherMimeAudio(t => MediaRecorder.isTypeSupported(t));
+  try {
+    gravador = mime ? new MediaRecorder(gravacaoStream, { mimeType: mime })
+      : new MediaRecorder(gravacaoStream);
+  } catch {
+    fecharMicrofone();
+    alert('Não foi possível começar a gravação neste aparelho.');
+    return;
+  }
+  gravacaoPartes = [];
+  gravacaoCancelada = false;
+  gravador.ondataavailable = ev => { if (ev.data?.size) gravacaoPartes.push(ev.data); };
+  gravador.onstop = () => {
+    const tipo = mimeBaseAudio(gravador.mimeType || mime) || 'audio/webm';
+    gravador = null;
+    fecharMicrofone();
+    if (gravacaoCancelada) { esconderBarraAudio(); return; }
+    const blob = new Blob(gravacaoPartes, { type: tipo });
+    gravacaoPartes = [];
+    const arquivo = new File([blob], nomeArquivoAudio(tipo), { type: tipo });
+    const v = validarAnexo(arquivo);
+    if (!v.ok) { alert(v.erro); esconderBarraAudio(); return; }
+    audioGravado = arquivo;
+    audioPreviewUrl = URL.createObjectURL(blob);
+    $('audioEstado').hidden = true;
+    $('audioParar').hidden = true;
+    const preview = $('audioPreview');
+    preview.src = audioPreviewUrl;
+    preview.hidden = false;
+    $('audioEnviar').hidden = false;
+  };
+  audioSegundos = 0;
+  $('audioTempo').textContent = formatarDuracao(0);
+  $('audioBar').hidden = false;
+  gravador.start();
+  audioTimer = setInterval(() => {
+    audioSegundos += 1;
+    $('audioTempo').textContent = formatarDuracao(audioSegundos);
+    if (audioSegundos >= AUDIO_MAX_SEGUNDOS) pararGravacao();
+  }, 1000);
+}
+
+function pararGravacao() {
+  if (gravador && gravador.state !== 'inactive') gravador.stop();
+}
+
+$('audioBtn').addEventListener('click', comecarGravacao);
+$('audioParar').addEventListener('click', pararGravacao);
+$('audioCancelar').addEventListener('click', () => {
+  if (gravador) { gravacaoCancelada = true; pararGravacao(); }
+  else esconderBarraAudio();
+});
+$('audioEnviar').addEventListener('click', async () => {
+  if (!audioGravado) return;
+  const arquivo = audioGravado;
+  const textoDigitado = $('texto').value.trim();
+  const v = textoDigitado ? validarMensagem(textoDigitado) : { ok: true, texto: '' };
+  if (!v.ok) { alert(v.erro); return; }
+  $('audioEnviar').disabled = true;
+  $('audioCancelar').disabled = true;
+  const ok = await enviarMensagem(v.texto, arquivo);
+  $('audioEnviar').disabled = false;
+  $('audioCancelar').disabled = false;
+  if (ok) { $('texto').value = ''; esconderBarraAudio(); }
 });
 
 $('sairBtn').addEventListener('click', async () => {

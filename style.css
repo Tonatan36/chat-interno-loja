@@ -45,3 +45,18 @@ button,input{font:inherit}.primary{background:#fece2e;color:#2b2d56;border:0;bor
 .secondary{background:#fff;color:#2b2d56;border:1px solid #d7deeb;border-radius:12px;padding:12px 18px;font-weight:800;cursor:pointer}
 .pendente-card{text-align:left}
 .login-wrap[hidden]{display:none}
+
+.mic{font-size:18px}
+.audio-bar{margin:0 22px 8px;background:#fff1f2;border:1px solid #fda4af;border-radius:12px;padding:10px 14px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.audio-bar[hidden]{display:none}
+.audio-estado{display:flex;gap:8px;align-items:center;font-weight:700;color:#881337}
+.rec-dot{display:inline-block;width:11px;height:11px;border-radius:50%;background:#e11d48;animation:rec-pisca 1s infinite}
+@keyframes rec-pisca{50%{opacity:.25}}
+.audio-bar audio{flex:1;min-width:180px;height:38px}
+.audio-btn{border:0;border-radius:10px;padding:10px 14px;font-weight:800;cursor:pointer}
+.audio-btn.parar{background:#e11d48;color:#fff}
+.audio-btn.enviar{background:#fece2e;color:#2b2d56}
+.audio-btn.cancelar{background:#fff;color:#2b2d56;border:1px solid #d7deeb}
+.audio-btn:disabled{opacity:.55;cursor:wait}
+.anexo-card audio{flex:1;min-width:170px;height:38px}
+@media(max-width:760px){.audio-bar{margin:0 12px 8px}.composer{gap:7px;padding:8px}.clip{padding:9px 10px}.primary{padding:11px 12px}}

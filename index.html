@@ -68,11 +68,19 @@
       <span id="anexoInfo"></span>
       <button id="anexoRemover" type="button" aria-label="Remover anexo">✕</button>
     </div>
+    <div id="audioBar" class="audio-bar" hidden>
+      <span id="audioEstado" class="audio-estado"><i class="rec-dot" aria-hidden="true"></i> Gravando <strong id="audioTempo">0:00</strong></span>
+      <audio id="audioPreview" controls hidden></audio>
+      <button id="audioParar" class="audio-btn parar" type="button">⏹ Parar</button>
+      <button id="audioEnviar" class="audio-btn enviar" type="button" hidden>Enviar áudio ➤</button>
+      <button id="audioCancelar" class="audio-btn cancelar" type="button">Cancelar</button>
+    </div>
     <form id="enviarForm" class="composer">
-      <button id="anexoBtn" class="clip" type="button" title="Anexar foto, PDF ou arquivo (até 10 MB)" aria-label="Anexar arquivo">📎</button>
+      <button id="anexoBtn" class="clip" type="button" title="Anexar foto, PDF, áudio ou arquivo (até 10 MB)" aria-label="Anexar arquivo">📎</button>
       <input id="anexoInput" type="file" hidden
-        accept="application/pdf,image/jpeg,image/png,image/webp,image/gif,text/plain,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.openxmlformats-officedocument.wordprocessingml.document">
+        accept="application/pdf,image/jpeg,image/png,image/webp,image/gif,text/plain,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.openxmlformats-officedocument.wordprocessingml.document,audio/webm,audio/ogg,audio/mp4,audio/mpeg,.webm,.ogg,.oga,.m4a,.mp3">
       <input id="texto" maxlength="2000" placeholder="Digite uma mensagem para a loja..." autocomplete="off">
+      <button id="audioBtn" class="clip mic" type="button" title="Gravar áudio" aria-label="Gravar áudio">🎤</button>
       <button id="enviarBtn" class="primary" type="submit">Enviar ➤</button>
     </form>
   </section>

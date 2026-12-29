@@ -51,6 +51,12 @@ export const ANEXO_TIPOS = {
   'text/csv': ['csv'],
   'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': ['xlsx'],
   'application/vnd.openxmlformats-officedocument.wordprocessingml.document': ['docx'],
+  // Áudio gravado no navegador (Chrome: webm/opus; iPhone/Safari: mp4)
+  // e áudio anexado pelo clipe. Mesmo limite de 10 MB dos outros anexos.
+  'audio/webm': ['webm'],
+  'audio/ogg': ['ogg', 'oga'],
+  'audio/mp4': ['m4a', 'mp4'],
+  'audio/mpeg': ['mp3'],
 };
 export const ANEXO_ACCEPT = Object.keys(ANEXO_TIPOS).join(',');
 
@@ -63,12 +69,12 @@ export function validarAnexo(arquivo) {
   if (!arquivo) return { ok: false, erro: 'Nenhum arquivo escolhido.' };
   const nome = String(arquivo.name || '').trim();
   const tamanho = Number(arquivo.size || 0);
-  const tipo = String(arquivo.type || '').toLowerCase();
+  const tipo = String(arquivo.type || '').toLowerCase().split(';')[0].trim();
   if (!nome) return { ok: false, erro: 'Arquivo sem nome.' };
   if (!tamanho || tamanho < 0) return { ok: false, erro: 'Arquivo vazio.' };
   if (tamanho > ANEXO_MAX_BYTES) return { ok: false, erro: 'Arquivo passou de 10 MB.' };
   const extensoes = ANEXO_TIPOS[tipo];
-  if (!extensoes) return { ok: false, erro: 'Tipo não permitido. Envie foto, PDF, TXT, CSV, XLSX ou DOCX.' };
+  if (!extensoes) return { ok: false, erro: 'Tipo não permitido. Envie foto, PDF, TXT, CSV, XLSX, DOCX ou áudio.' };
   if (!extensoes.includes(extensaoArquivo(nome))) {
     return { ok: false, erro: 'A extensão não combina com o tipo do arquivo.' };
   }
@@ -132,4 +138,52 @@ export function validarCadastro(nome, senha, papel = 'vendedor') {
 export function perfilPendente(nome, papel = 'vendedor') {
   const setor = PAPEIS_CADASTRO.some(p => p.id === papel) ? papel : 'vendedor';
   return { nome: String(nome || '').trim(), papel: setor, ativo: false };
+}
+
+// --- Áudio gravado no navegador (MediaRecorder) ---
+// Chrome/Android grava audio/webm;codecs=opus; Safari/iPhone grava audio/mp4.
+// A ordem importa: pega o primeiro formato que o navegador sabe gravar.
+export const AUDIO_MIME_CANDIDATOS = [
+  'audio/webm;codecs=opus',
+  'audio/webm',
+  'audio/mp4',
+  'audio/ogg;codecs=opus',
+  'audio/ogg',
+  'audio/mpeg',
+];
+
+export function escolherMimeAudio(isTypeSupported) {
+  if (typeof isTypeSupported !== 'function') return '';
+  return AUDIO_MIME_CANDIDATOS.find(m => {
+    try { return isTypeSupported(m); } catch { return false; }
+  }) || '';
+}
+
+export function mimeBaseAudio(mime) {
+  return String(mime || '').toLowerCase().split(';')[0].trim();
+}
+
+export function extensaoAudio(mime) {
+  return {
+    'audio/webm': 'webm',
+    'audio/ogg': 'ogg',
+    'audio/mp4': 'm4a',
+    'audio/mpeg': 'mp3',
+  }[mimeBaseAudio(mime)] || 'webm';
+}
+
+export function nomeArquivoAudio(mime, quando = new Date()) {
+  const p = n => String(n).padStart(2, '0');
+  const data = `${quando.getFullYear()}${p(quando.getMonth() + 1)}${p(quando.getDate())}`
+    + `-${p(quando.getHours())}${p(quando.getMinutes())}${p(quando.getSeconds())}`;
+  return `audio-${data}.${extensaoAudio(mime)}`;
+}
+
+export function ehAudio(tipo) {
+  return mimeBaseAudio(tipo).startsWith('audio/');
+}
+
+export function formatarDuracao(segundos) {
+  const total = Math.max(0, Math.floor(Number(segundos) || 0));
+  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
 }

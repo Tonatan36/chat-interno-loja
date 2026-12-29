@@ -162,7 +162,10 @@ create policy "chat_dono_atualiza_leituras" on public.chat_leituras
   with check (usuario_id = auth.uid() and public.chat_eh_equipe());
 
 -- ============================================================
--- ANEXOS: bucket PRIVADO chat-anexos (foto/PDF/arquivo até 10 MB).
+-- ANEXOS: bucket PRIVADO chat-anexos (foto/PDF/arquivo/áudio até 10 MB).
+-- Áudio gravado no navegador: Chrome/Android manda audio/webm, iPhone/Safari
+-- audio/mp4; também aceita audio/ogg e audio/mpeg (mp3) anexado pelo clipe.
+-- Rodar este schema de novo atualiza allowed_mime_types do bucket (idempotente).
 -- Nada público: só autenticado com perfil ativo envia e lê, e a leitura
 -- no site é por link assinado temporário (5 minutos).
 -- ============================================================
@@ -174,7 +177,8 @@ values (
     'image/jpeg', 'image/png', 'image/webp', 'image/gif',
     'text/plain', 'text/csv',
     'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-    'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+    'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    'audio/webm', 'audio/ogg', 'audio/mp4', 'audio/mpeg'
   ]
 )
 on conflict (id) do update set

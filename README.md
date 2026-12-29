@@ -3,7 +3,7 @@
 Chat separado para a equipe — 4 vendedores, caixa, ADM e suporte (login
 próprio ou **Criar conta** na hora com nome + setor + senha, com liberação
 do responsável; o setor aparece no perfil, no online e nas mensagens), salas **Geral / Balcão / Entregas / Avisos**,
-mensagens em tempo real, **anexo de foto/PDF/arquivo**, quem está online e bolinha de não lidas. Abre no PC e no celular
+mensagens em tempo real, **anexo de foto/PDF/arquivo**, **áudio gravado no navegador (🎤)**, quem está online e bolinha de não lidas. Abre no PC e no celular
 pelo navegador. Nada automático para cliente.
 
 **Estado:** preparado localmente, **não publicado** e sem Supabase conectado.
@@ -64,6 +64,9 @@ com senha certa, e o RLS barra mensagens, salas, leituras e anexos.
 3. Conferir online, bolinha de não lidas nas outras salas e histórico ao reabrir.
 4. Anexar uma foto e um PDF pelo clipe 📎: têm que aparecer no outro PC,
    abrir pelo botão Ver/Abrir e recusar arquivo acima de 10 MB ou `.exe`.
+   Gravar um áudio pelo 🎤 (permitir o microfone), Parar, conferir no player
+   e Enviar: tem que tocar no outro aparelho pelo botão ▶ Ouvir. Cancelar
+   durante a gravação ou no player descarta sem enviar.
 5. Criar conta nova (nome + setor + senha): tem que cair em "Aguardando liberação",
    mostrando o setor escolhido,
    sem ver mensagem/anexo nenhum. Ativar no `chat_perfis` e verificar:
@@ -85,8 +88,19 @@ com senha certa, e o RLS barra mensagens, salas, leituras e anexos.
 - Anexo: botão 📎 ao lado de digitar, prévia com nome/tamanho antes de enviar.
   Arquivo vai para o bucket privado `chat-anexos`, na pasta do próprio usuário;
   leitura só por link assinado de 5 minutos gerado ao clicar em Ver/Abrir.
-  Tipos aceitos: JPG/PNG/WEBP/GIF, PDF, TXT, CSV, XLSX e DOCX, até 10 MB.
+  Tipos aceitos: JPG/PNG/WEBP/GIF, PDF, TXT, CSV, XLSX, DOCX e áudio
+  (WEBM/OGG/M4A/MP3), até 10 MB.
   Se a mensagem falhar depois do upload, o arquivo é apagado para não ficar órfão.
+- Áudio: botão 🎤 grava com `MediaRecorder` + `getUserMedia` (exige HTTPS e
+  permissão do microfone), com cronômetro, **Parar** (mostra player para
+  conferir), **Enviar áudio** e **Cancelar** (descarta). Para sozinho em
+  5 minutos. O arquivo vai para o mesmo bucket privado `chat-anexos` e a
+  mensagem mostra player com link assinado de 5 minutos ao clicar em
+  ▶ Ouvir. Formato por aparelho: Chrome/Android grava `audio/webm` (opus);
+  iPhone/Safari grava `audio/mp4` (m4a) — os dois tocam no player do outro
+  lado nos navegadores atuais. Quem já rodou o schema antigo precisa rodar
+  o `schema.sql` atualizado de novo (ou só o `update` do bucket) para o
+  Supabase aceitar os tipos de áudio.
 
 ## Risco do cadastro aberto e mitigação
 Ligar o signup vale para o **projeto Supabase inteiro** (compartilhado com
@@ -114,7 +128,10 @@ node --test tests/utils.test.js
 ```
 
 ## Limites desta primeira versão
-- Sem áudio, sem conversa privada 1 a 1, sem editar/apagar mensagem.
+- Sem conversa privada 1 a 1, sem editar/apagar mensagem.
+- Áudio: 1 por mensagem, até 5 minutos/10 MB, sem transcrição. Navegador
+  antigo sem `MediaRecorder` (ex.: Safari muito velho) não grava — o site
+  avisa na tela; ouvir funciona onde o player do navegador tocar webm/mp4.
 - Anexo: 1 arquivo por mensagem, até 10 MB, só os tipos listados acima
   (sem vídeo, ZIP ou executável). Foto não é comprimida antes de enviar.
 - Histórico carrega as últimas 400 mensagens (suficiente para o uso da loja;

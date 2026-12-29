@@ -116,3 +116,54 @@ test('cadastro: schema só aceita perfil próprio pendente, sem se liberar', asy
   assert.match(html, /Criar conta/);
   assert.match(html, /aguardando liberação do responsável/i);
 });
+
+test('áudio: aceita webm/ogg/mp4/mpeg até 10 MB e recusa acima', () => {
+  assert.equal(validarAnexo({ name: 'audio.webm', size: 68000, type: 'audio/webm' }).ok, true);
+  assert.equal(validarAnexo({ name: 'audio.ogg', size: 68000, type: 'audio/ogg' }).ok, true);
+  assert.equal(validarAnexo({ name: 'audio.m4a', size: 68000, type: 'audio/mp4' }).ok, true);
+  assert.equal(validarAnexo({ name: 'audio.mp3', size: 68000, type: 'audio/mpeg' }).ok, true);
+  // MediaRecorder entrega mime com codecs: valida pelo tipo base.
+  assert.equal(validarAnexo({ name: 'audio.webm', size: 68000,
+    type: 'audio/webm;codecs=opus' }).ok, true);
+  assert.equal(validarAnexo({ name: 'audio.webm', size: ANEXO_MAX_BYTES + 1,
+    type: 'audio/webm' }).ok, false);
+  assert.equal(validarAnexo({ name: 'audio.exe', size: 1000, type: 'audio/webm' }).ok, false);
+});
+
+test('áudio: formato por navegador, nome do arquivo e duração', async () => {
+  const { escolherMimeAudio, extensaoAudio, nomeArquivoAudio, ehAudio, formatarDuracao } =
+    await import('../js/utils.js');
+  // Chrome: webm/opus primeiro. iPhone/Safari: cai para mp4.
+  assert.equal(escolherMimeAudio(() => true), 'audio/webm;codecs=opus');
+  assert.equal(escolherMimeAudio(t => t === 'audio/mp4'), 'audio/mp4');
+  assert.equal(escolherMimeAudio(() => false), '');
+  assert.equal(extensaoAudio('audio/webm;codecs=opus'), 'webm');
+  assert.equal(extensaoAudio('audio/mp4'), 'm4a');
+  assert.equal(extensaoAudio('audio/mpeg'), 'mp3');
+  assert.equal(nomeArquivoAudio('audio/mp4', new Date(2026, 11, 28, 21, 5, 9)),
+    'audio-20261228-210509.m4a');
+  assert.equal(ehAudio('audio/ogg;codecs=opus'), true);
+  assert.equal(ehAudio('image/jpeg'), false);
+  assert.equal(formatarDuracao(65), '1:05');
+  assert.equal(formatarDuracao(0), '0:00');
+});
+
+test('áudio: tela grava/parar/cancelar/enviar e bucket aceita os tipos', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const schema = await readFile(new URL('../supabase/schema.sql', import.meta.url), 'utf8');
+  const app = await readFile(new URL('../js/app.js', import.meta.url), 'utf8');
+  const html = await readFile(new URL('../index.html', import.meta.url), 'utf8');
+  for (const mime of ['audio/webm', 'audio/ogg', 'audio/mp4', 'audio/mpeg']) {
+    assert.ok(schema.includes(`'${mime}'`), `schema sem ${mime}`);
+  }
+  assert.match(schema, /on conflict \(id\) do update set[\s\S]*allowed_mime_types = excluded\.allowed_mime_types/);
+  assert.match(html, /id="audioBtn"[^>]*>🎤</);
+  assert.match(html, /id="audioParar"[^>]*>⏹ Parar</);
+  assert.match(html, /id="audioCancelar"[^>]*>Cancelar</);
+  assert.match(html, /id="audioEnviar"[^>]*>Enviar áudio/);
+  assert.match(html, /id="audioPreview" controls/);
+  assert.match(app, /getUserMedia\(\{ audio: true \}\)/);
+  assert.match(app, /new MediaRecorder/);
+  assert.match(app, /mostrarPlayerAudio/);
+  assert.match(app, /createSignedUrl\(m\.anexo_path, 300\)/);
+});
