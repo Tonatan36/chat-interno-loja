@@ -3,7 +3,10 @@ import { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY } from './config.js';
 import { SALAS, emailDoNome, validarMensagem, contarNaoLidas, horaCurta,
   validarAnexo, formatarTamanho, caminhoAnexo, validarCadastro, perfilPendente, rotuloPapel,
   escolherMimeAudio, mimeBaseAudio, nomeArquivoAudio, ehAudio, formatarDuracao,
-  mensagensDaConversa, contarNaoLidasPrivadas, destinoMensagem } from './utils.js';
+  mensagensDaConversa, contarNaoLidasPrivadas, destinoMensagem, PAPEIS,
+  validarFotoPerfil, deveAvisar, tituloAviso, corpoAviso, resumoReacao,
+  mensagemFixada, textoCitacao, podeEditarMensagem, ordenarPerfisPainel,
+  REACAO_EMOJI } from './utils.js';
 
 const $ = id => document.getElementById(id);
 const demo = new URLSearchParams(location.search).has('demo');
@@ -29,7 +32,13 @@ let audioGravado = null;    // File pronto, aguardando Enviar/Cancelar
 let audioPreviewUrl = null;
 let audioTimer = null;
 let audioSegundos = 0;
-const AUDIO_MAX_SEGUNDOS = 300; // 5 min: para sozinho p/ não passar de 10 MB
+const AUDIO_MAX_SEGUNDOS = 300;
+let reacoes = [];
+let fotoUrls = new Map();
+let respondendoA = null;
+let editando = null;
+let avisoLigado = localStorage.getItem('chat-avisos') === '1';
+let audioCtx = null; // 5 min: para sozinho p/ não passar de 10 MB
 
 const DEMO_MSGS = [
   ['Carlos', 'vendedor', 'Pedido 126190 saiu para entrega, bairro Água Fria.', '15:42'],
@@ -45,7 +54,9 @@ function mostrarApp() {
   $('appView').hidden = false;
   $('meNome').textContent = eu.nome;
   $('meSetor').textContent = rotuloPapel(eu.papel);
-  $('meAvatar').textContent = eu.nome.slice(0, 1).toUpperCase();
+  desenharMeFoto();
+  $('painelBtn').hidden = eu.papel !== 'responsavel';
+  atualizarBotaoAviso();
   desenharSalas();
   desenharEquipe();
   atualizarCabecalho();
@@ -114,7 +125,7 @@ function desenharEquipe(naoLidasPrivadas = {}) {
   if (!nav) return;
   nav.replaceChildren();
   const pessoas = [...perfis.entries()]
-    .filter(([id]) => id !== eu?.id)
+    .filter(([id, pessoa]) => id !== eu?.id && pessoa.ativo !== false)
     .sort((a, b) => a[1].nome.localeCompare(b[1].nome, 'pt-BR'));
   if (!pessoas.length) {
     const vazio = document.createElement('p');
@@ -134,7 +145,7 @@ function desenharEquipe(naoLidasPrivadas = {}) {
       nome.append(dot, document.createTextNode(' '));
     }
     nome.append(document.createTextNode(`${pessoa.nome} · ${rotuloPapel(pessoa.papel)}`));
-    b.append(nome);
+    b.append(avatarEl(id, pessoa), nome);
     const n = naoLidasPrivadas[id] || 0;
     if (n > 0 && !(conversaAtual.tipo === 'privado' && conversaAtual.id === id)) {
       const badge = document.createElement('span');
@@ -147,29 +158,121 @@ function desenharEquipe(naoLidasPrivadas = {}) {
   }
 }
 
-function desenharMensagens() {
+function avatarEl(id, pessoa, classe = 'mini-avatar') {
+  const span = document.createElement('span');
+  span.className = classe;
+  const url = fotoUrls.get(id);
+  if (url) {
+    const img = document.createElement('img');
+    img.src = url; img.alt = `Foto de ${pessoa?.nome || 'equipe'}`;
+    span.append(img);
+  } else {
+    span.textContent = (pessoa?.nome || '?').slice(0, 1).toUpperCase();
+  }
+  return span;
+}
+
+function desenharMeFoto() {
+  const btn = $('meAvatar');
+  btn.replaceChildren();
+  const url = fotoUrls.get(eu.id);
+  if (url) {
+    const img = document.createElement('img');
+    img.src = url; img.alt = 'Minha foto de perfil';
+    btn.append(img);
+  } else btn.textContent = eu.nome.slice(0, 1).toUpperCase();
+}
+
+function desenharFixado() {
+  const bar = $('fixadoBar');
+  const fixada = mensagemFixada(mensagens, conversaAtual, eu.id);
+  bar.replaceChildren();
+  bar.hidden = !fixada;
+  if (!fixada) return;
+  const pin = document.createElement('span'); pin.textContent = '📌';
+  const texto = document.createElement('span'); texto.className = 'fixado-texto';
+  const nome = perfis.get(fixada.autor_id)?.nome || fixada.autor_nome || 'Equipe';
+  texto.textContent = `${nome}: ${textoCitacao(fixada)}`;
+  bar.append(pin, texto);
+  if (eu.papel === 'responsavel') {
+    const btn = document.createElement('button');
+    btn.type = 'button'; btn.className = 'acao'; btn.textContent = 'Desfixar';
+    btn.onclick = () => alternarFixado(fixada);
+    bar.append(btn);
+  }
+}
+
+function acoesMensagem(m) {
+  const linha = document.createElement('div'); linha.className = 'acoes';
+  const botao = (rotulo, titulo, fn, classe = '') => {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = `acao ${classe}`.trim();
+    b.textContent = rotulo; b.title = titulo; b.onclick = fn;
+    linha.append(b); return b;
+  };
+  if (!m.apagado_em) {
+    botao('↩ Responder', 'Responder citando esta mensagem', () => responderA(m));
+    const r = resumoReacao(reacoes, m.id, eu.id);
+    botao(`${REACAO_EMOJI}${r.total ? ` ${r.total}` : ''}`,
+      r.euReagi ? 'Tirar meu 👍' : 'Reagir com 👍',
+      () => alternarReacao(m), r.euReagi ? 'reagi' : '');
+    if (eu.papel === 'responsavel') {
+      botao(m.fixado ? '📌 Desfixar' : '📌 Fixar', 'Fixar aviso no topo da conversa',
+        () => alternarFixado(m));
+    }
+    if (podeEditarMensagem(m, eu.id)) {
+      botao('✏️ Editar', 'Editar minha mensagem', () => editarMensagem(m));
+      botao('🗑 Apagar', 'Apagar minha mensagem', () => apagarMensagem(m));
+    }
+  }
+  return linha;
+}
+
+function desenharMensagens(manterScroll = false) {
   const box = $('mensagens');
+  const scrollAntes = box.scrollTop;
   box.replaceChildren();
+  desenharFixado();
   for (const m of mensagensDaConversa(mensagens, conversaAtual, eu.id)) {
     const div = document.createElement('article');
     div.className = 'msg' + (m.autor_id === eu.id ? ' minha' : '');
     const top = document.createElement('div'); top.className = 'top';
+    const autorLinha = document.createElement('span'); autorLinha.className = 'autor-linha';
     const autor = document.createElement('strong');
     const perfilAutor = perfis.get(m.autor_id);
     const nomeAutor = perfilAutor?.nome || m.autor_nome || 'Equipe';
     const papelAutor = perfilAutor?.papel || m.autor_papel;
     autor.textContent = papelAutor ? `${nomeAutor} · ${rotuloPapel(papelAutor)}` : nomeAutor;
+    autorLinha.append(avatarEl(m.autor_id, perfilAutor || { nome: nomeAutor }), autor);
     const hora = document.createElement('time');
-    hora.textContent = m.hora || horaCurta(m.criado_em);
-    const p = document.createElement('p');
-    p.textContent = m.texto; // textContent = sem XSS
-    top.append(autor, hora);
+    hora.textContent = (m.hora || horaCurta(m.criado_em)) + (m.editado_em && !m.apagado_em ? ' · editado' : '');
+    top.append(autorLinha, hora);
     div.append(top);
-    if (m.texto) div.append(p);
-    if (m.anexo_nome) div.append(cartaoAnexo(m));
+    if (m.responde_a) {
+      const citada = mensagens.find(x => x.id === m.responde_a);
+      const cit = document.createElement('div'); cit.className = 'citacao';
+      const nomeCitada = citada
+        ? (perfis.get(citada.autor_id)?.nome || citada.autor_nome || 'Equipe') : 'Equipe';
+      cit.textContent = `↩ ${nomeCitada}: ${textoCitacao(citada)}`;
+      div.append(cit);
+    }
+    if (m.apagado_em) {
+      const p = document.createElement('p'); p.className = 'apagada';
+      p.textContent = '🚫 Mensagem apagada';
+      div.append(p);
+    } else {
+      if (m.texto) {
+        const p = document.createElement('p');
+        p.textContent = m.texto;
+        div.append(p);
+      }
+      if (m.anexo_nome) div.append(cartaoAnexo(m));
+    }
+    const acoes = acoesMensagem(m);
+    if (acoes.childNodes.length) div.append(acoes);
     box.append(div);
   }
-  box.scrollTop = box.scrollHeight;
+  box.scrollTop = manterScroll ? scrollAntes : box.scrollHeight;
 }
 
 
@@ -274,6 +377,7 @@ async function marcarConversaAtualLida() {
 }
 
 async function trocarSala(salaId) {
+  cancelarRespostaEdicao();
   conversaAtual = { tipo: 'sala', id: salaId };
   atualizarCabecalho();
   desenharMensagens();
@@ -281,27 +385,50 @@ async function trocarSala(salaId) {
 }
 
 async function trocarPrivado(pessoaId) {
+  cancelarRespostaEdicao();
   conversaAtual = { tipo: 'privado', id: pessoaId };
   atualizarCabecalho();
   desenharMensagens();
   await marcarConversaAtualLida();
 }
 
+async function carregarFotos() {
+  fotoUrls = new Map();
+  if (!supabase) return;
+  const comFoto = [...perfis.entries()].filter(([, p]) => p.foto_path);
+  if (!comFoto.length) return;
+  const { data } = await supabase.storage.from('chat-anexos')
+    .createSignedUrls(comFoto.map(([, p]) => p.foto_path), 3600);
+  (data || []).forEach((item, i) => {
+    if (item?.signedUrl) fotoUrls.set(comFoto[i][0], item.signedUrl);
+  });
+}
+
 async function carregarTudo() {
-  const [{ data: msgs, error }, { data: listaPerfis }, { data: listaLeituras },
-    { data: listaLeiturasPrivadas }] = await Promise.all([
-    supabase.from('chat_mensagens').select('*').order('criado_em', { ascending: false }).limit(400),
-    supabase.from('chat_perfis').select('id,nome,papel').eq('ativo', true),
-    supabase.from('chat_leituras').select('*').eq('usuario_id', eu.id),
-    // Se o SQL do privado ainda não rodou, vem erro/vazio: salas seguem normais.
-    supabase.from('chat_leituras_privadas').select('*').eq('usuario_id', eu.id),
-  ]);
+  const { data: msgs, error } = await supabase.from('chat_mensagens')
+    .select('*').order('criado_em', { ascending: false }).limit(400);
   if (error) throw error;
   mensagens = (msgs || []).reverse();
-  perfis = new Map((listaPerfis || []).map(p => [p.id, { nome: p.nome, papel: p.papel }]));
+  let listaPerfis = (await supabase.from('chat_perfis')
+    .select('id,nome,papel,ativo,foto_path')).data;
+  if (!listaPerfis) {
+    listaPerfis = (await supabase.from('chat_perfis')
+      .select('id,nome,papel').eq('ativo', true)).data || [];
+    listaPerfis = listaPerfis.map(p => ({ ...p, ativo: true, foto_path: null }));
+  }
+  perfis = new Map(listaPerfis.map(p => [p.id,
+    { nome: p.nome, papel: p.papel, ativo: p.ativo, foto_path: p.foto_path }]));
+  const [{ data: listaLeituras }, { data: listaLeiturasPrivadas }, { data: listaReacoes }] =
+    await Promise.all([
+      supabase.from('chat_leituras').select('*').eq('usuario_id', eu.id),
+      supabase.from('chat_leituras_privadas').select('*').eq('usuario_id', eu.id),
+      supabase.from('chat_reacoes').select('*'),
+    ]);
   leituras = Object.fromEntries((listaLeituras || []).map(l => [l.sala_id, l.ultima_leitura_em]));
   leiturasPrivadas = Object.fromEntries(
     (listaLeiturasPrivadas || []).map(l => [l.outro_id, l.ultima_leitura_em]));
+  reacoes = listaReacoes || [];
+  await carregarFotos();
 }
 
 function assinarRealtime() {
@@ -310,9 +437,43 @@ function assinarRealtime() {
       if (mensagens.some(x => x.id === m.id)) return;
       mensagens.push(m);
       // RLS: privada só chega aqui para autor/destinatário, nunca para a sala.
+      avisarNovaMensagem(m);
       if (mensagensDaConversa([m], conversaAtual, eu.id).length) {
         desenharMensagens(); marcarConversaAtualLida();
       } else atualizarNaoLidas();
+    })
+    .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'chat_mensagens' }, ({ new: m }) => {
+      const i = mensagens.findIndex(x => x.id === m.id);
+      if (i >= 0) mensagens[i] = m; else mensagens.push(m);
+      desenharMensagens(true); atualizarNaoLidas();
+    })
+    .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'chat_mensagens' }, ({ old: m }) => {
+      mensagens = mensagens.filter(x => x.id !== m.id);
+      desenharMensagens(true); atualizarNaoLidas();
+    })
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'chat_reacoes' }, payload => {
+      if (payload.eventType === 'INSERT') {
+        if (!reacoes.some(r => r.mensagem_id === payload.new.mensagem_id
+          && r.usuario_id === payload.new.usuario_id)) reacoes.push(payload.new);
+      } else if (payload.eventType === 'DELETE') {
+        reacoes = reacoes.filter(r => !(r.mensagem_id === payload.old.mensagem_id
+          && r.usuario_id === payload.old.usuario_id));
+      }
+      desenharMensagens(true);
+    })
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'chat_perfis' }, async payload => {
+      const p = payload.new;
+      if (!p?.id) return;
+      if (p.id === eu.id && p.ativo === false) {
+        alert('Seu acesso foi desativado pelo responsável.');
+        location.reload(); return;
+      }
+      const fotoMudou = perfis.get(p.id)?.foto_path !== p.foto_path;
+      perfis.set(p.id, { nome: p.nome, papel: p.papel, ativo: p.ativo, foto_path: p.foto_path });
+      if (p.id === eu.id) { eu.papel = p.papel; eu.foto_path = p.foto_path; }
+      if (fotoMudou) await carregarFotos();
+      mostrarApp(); desenharMensagens(true); atualizarNaoLidas();
+      if (!$('painelView').hidden) desenharPainel();
     })
     .on('presence', { event: 'sync' }, () => {
       const estado = canal.presenceState();
@@ -335,8 +496,12 @@ function assinarRealtime() {
 }
 
 async function buscarOuCriarPerfilPendente(user) {
-  const { data: perfil, error } = await supabase
-    .from('chat_perfis').select('id,nome,papel,ativo').eq('id', user.id).maybeSingle();
+  let { data: perfil, error } = await supabase
+    .from('chat_perfis').select('id,nome,papel,ativo,foto_path').eq('id', user.id).maybeSingle();
+  if (error) {
+    ({ data: perfil, error } = await supabase
+      .from('chat_perfis').select('id,nome,papel,ativo').eq('id', user.id).maybeSingle());
+  }
   if (error) throw error;
   if (perfil) return perfil;
   // Recuperação: conta do chat (@chat.loja.local) sem perfil — ex.: o insert
@@ -361,7 +526,7 @@ async function entrarComSessao(user) {
   }
   if (!perfil.ativo) { mostrarPendente(user, perfil.nome, perfil.papel); return; }
   usuarioPendente = null;
-  eu = { id: perfil.id, nome: perfil.nome, papel: perfil.papel };
+  eu = { id: perfil.id, nome: perfil.nome, papel: perfil.papel, foto_path: perfil.foto_path || null };
   await carregarTudo();
   mostrarApp();
   desenharMensagens();
@@ -377,11 +542,14 @@ function iniciarDemo() {
     autor_nome: nome, autor_papel: papel, texto, hora, criado_em: new Date().toISOString(),
   }));
   perfis = new Map([
-    [eu.id, { nome: 'Ewerton', papel: 'responsavel' }],
-    ['demo-Carlos', { nome: 'Carlos', papel: 'vendedor' }],
-    ['demo-Ana', { nome: 'Ana', papel: 'caixa' }],
-    ['demo-Pedro', { nome: 'Pedro', papel: 'suporte' }],
+    [eu.id, { nome: 'Ewerton', papel: 'responsavel', ativo: true, foto_path: null }],
+    ['demo-Carlos', { nome: 'Carlos', papel: 'vendedor', ativo: true, foto_path: null }],
+    ['demo-Ana', { nome: 'Ana', papel: 'caixa', ativo: true, foto_path: null }],
+    ['demo-Pedro', { nome: 'Pedro', papel: 'suporte', ativo: true, foto_path: null }],
+    ['demo-Maria', { nome: 'Maria', papel: 'vendedor', ativo: false, foto_path: null }],
   ]);
+  mensagens[0].fixado = true;
+  reacoes = [{ mensagem_id: 'demo-0', usuario_id: 'demo-Ana', emoji: REACAO_EMOJI }];
   onlineIds = new Set(perfis.keys());
   mensagens.push({ id: 'demo-privada', sala_id: null, destinatario_id: eu.id,
     autor_id: 'demo-Carlos', autor_nome: 'Carlos', autor_papel: 'vendedor',
@@ -519,6 +687,7 @@ async function enviarMensagem(texto, arquivo) {
   if (demo) {
     const destino = destinoMensagem(conversaAtual, eu.id);
     mensagens.push({ id: crypto.randomUUID(), ...destino, autor_id: eu.id,
+      responde_a: respondendoA?.id || null,
       autor_nome: eu.nome, texto, criado_em: new Date().toISOString(),
       ...(arquivo ? { anexo_nome: arquivo.name, anexo_tipo: arquivo.type,
         anexo_tamanho: arquivo.size, anexo_url_local: URL.createObjectURL(arquivo) } : {}) });
@@ -542,7 +711,8 @@ async function enviarMensagem(texto, arquivo) {
     const destino = destinoMensagem(conversaAtual, eu.id);
     if (!destino) throw new Error('destino inválido');
     const { error } = await supabase.from('chat_mensagens')
-      .insert({ ...destino, autor_id: eu.id, texto: texto || null, ...anexo });
+      .insert({ ...destino, autor_id: eu.id, texto: texto || null,
+        responde_a: respondendoA?.id || null, ...anexo });
     if (error) throw error;
     return true; // a mensagem aparece pelo Realtime
   } catch {
@@ -561,12 +731,14 @@ $('enviarForm').addEventListener('submit', async ev => {
   const textoDigitado = $('texto').value.trim();
   const v = textoDigitado ? validarMensagem(textoDigitado) : { ok: true, texto: '' };
   if (!v.ok) { alert(v.erro); return; }
+  if (editando) { await salvarEdicao(v.texto); return; }
   if (!v.texto && !anexoPendente) return;
   const arquivo = anexoPendente;
   $('texto').value = '';
   limparAnexoPendente();
   const ok = await enviarMensagem(v.texto, arquivo);
-  if (!ok && v.texto) $('texto').value = v.texto;
+  if (ok) cancelarRespostaEdicao();
+  else if (v.texto) $('texto').value = v.texto;
 });
 
 // --- Áudio: 🎤 grava no navegador (MediaRecorder), Parar mostra o player
@@ -667,7 +839,7 @@ $('audioEnviar').addEventListener('click', async () => {
   const ok = await enviarMensagem(v.texto, arquivo);
   $('audioEnviar').disabled = false;
   $('audioCancelar').disabled = false;
-  if (ok) { $('texto').value = ''; esconderBarraAudio(); }
+  if (ok) { $('texto').value = ''; cancelarRespostaEdicao(); esconderBarraAudio(); }
 });
 
 $('sairBtn').addEventListener('click', async () => {
@@ -685,6 +857,248 @@ else {
   }
 }
 
+
+// --- Melhorias 28/12: aviso, painel, responder/reagir, fixar, foto, editar/apagar ---
+function atualizarBotaoAviso() {
+  const btn = $('avisoBtn');
+  if (!btn) return;
+  btn.textContent = avisoLigado ? '🔔 Avisos ligados' : '🔕 Avisos desligados';
+  btn.setAttribute('aria-pressed', String(avisoLigado));
+}
+
+function tocarAviso() {
+  try {
+    audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+    const t = audioCtx.currentTime;
+    [880, 660].forEach((freq, i) => {
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.frequency.value = freq; osc.type = 'sine';
+      gain.gain.setValueAtTime(0.12, t + i * 0.16);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + i * 0.16 + 0.15);
+      osc.connect(gain).connect(audioCtx.destination);
+      osc.start(t + i * 0.16); osc.stop(t + i * 0.16 + 0.16);
+    });
+  } catch { /* sem som neste navegador: notificação/badge seguem */ }
+}
+
+function avisarNovaMensagem(m) {
+  if (!deveAvisar(m, eu.id, conversaAtual, document.hidden, avisoLigado)) return;
+  tocarAviso();
+  if ('Notification' in window && Notification.permission === 'granted') {
+    const nome = perfis.get(m.autor_id)?.nome || 'Equipe';
+    const n = new Notification(tituloAviso(m, nome),
+      { body: corpoAviso(m), tag: `chat-${m.id}` });
+    n.onclick = () => { window.focus(); n.close(); };
+  }
+}
+
+$('avisoBtn').addEventListener('click', async () => {
+  avisoLigado = !avisoLigado;
+  localStorage.setItem('chat-avisos', avisoLigado ? '1' : '0');
+  atualizarBotaoAviso();
+  if (avisoLigado) {
+    tocarAviso();
+    if ('Notification' in window && Notification.permission === 'default') {
+      await Notification.requestPermission().catch(() => null);
+    }
+  }
+});
+
+function mostrarRespostaBar(texto) {
+  $('respostaInfo').textContent = texto;
+  $('respostaBar').hidden = false;
+  $('texto').focus();
+}
+
+function cancelarRespostaEdicao() {
+  if (editando) $('texto').value = '';
+  respondendoA = null; editando = null;
+  $('respostaBar').hidden = true;
+  $('enviarBtn').textContent = 'Enviar ➤';
+}
+
+function responderA(m) {
+  editando = null;
+  respondendoA = m;
+  const nome = perfis.get(m.autor_id)?.nome || m.autor_nome || 'Equipe';
+  mostrarRespostaBar(`↩ Respondendo a ${nome}: ${textoCitacao(m)}`);
+}
+
+function editarMensagem(m) {
+  respondendoA = null;
+  editando = m;
+  $('texto').value = m.texto || '';
+  $('enviarBtn').textContent = 'Salvar ✏️';
+  mostrarRespostaBar('✏️ Editando sua mensagem (anexo/áudio continua o mesmo)');
+}
+
+$('respostaCancelar').addEventListener('click', cancelarRespostaEdicao);
+
+async function salvarEdicao(texto) {
+  if (!texto && !editando.anexo_nome) {
+    alert('Mensagem vazia. Para tirar, use 🗑 Apagar.');
+    return;
+  }
+  const alvo = editando;
+  const campos = { texto: texto || null, editado_em: new Date().toISOString() };
+  if (!demo) {
+    const { error } = await supabase.from('chat_mensagens')
+      .update(campos).eq('id', alvo.id);
+    if (error) { alert('Não foi possível editar. Rode o SQL atualizado e tente de novo.'); return; }
+  }
+  Object.assign(alvo, campos);
+  cancelarRespostaEdicao();
+  desenharMensagens(true);
+}
+
+async function apagarMensagem(m) {
+  if (!confirm('Apagar esta mensagem para todo mundo?')) return;
+  const caminho = m.anexo_path;
+  const campos = { apagado_em: new Date().toISOString(), texto: null,
+    anexo_path: null, anexo_nome: null, anexo_tipo: null, anexo_tamanho: null,
+    fixado: false, fixado_por: null, fixado_em: null };
+  if (!demo) {
+    const { error } = await supabase.from('chat_mensagens')
+      .update(campos).eq('id', m.id);
+    if (error) { alert('Não foi possível apagar. Rode o SQL atualizado e tente de novo.'); return; }
+    if (caminho) await supabase.storage.from('chat-anexos').remove([caminho]);
+  }
+  Object.assign(m, campos);
+  if (respondendoA?.id === m.id || editando?.id === m.id) cancelarRespostaEdicao();
+  desenharMensagens(true);
+}
+
+async function alternarReacao(m) {
+  const r = resumoReacao(reacoes, m.id, eu.id);
+  if (!demo) {
+    const q = r.euReagi
+      ? supabase.from('chat_reacoes').delete()
+          .eq('mensagem_id', m.id).eq('usuario_id', eu.id).eq('emoji', REACAO_EMOJI)
+      : supabase.from('chat_reacoes')
+          .insert({ mensagem_id: m.id, usuario_id: eu.id, emoji: REACAO_EMOJI });
+    const { error } = await q;
+    if (error) { alert('Não foi possível reagir. Rode o SQL atualizado e tente de novo.'); return; }
+  }
+  reacoes = r.euReagi
+    ? reacoes.filter(x => !(x.mensagem_id === m.id && x.usuario_id === eu.id))
+    : [...reacoes, { mensagem_id: m.id, usuario_id: eu.id, emoji: REACAO_EMOJI }];
+  desenharMensagens(true);
+}
+
+async function alternarFixado(m) {
+  const campos = m.fixado
+    ? { fixado: false, fixado_por: null, fixado_em: null }
+    : { fixado: true, fixado_por: eu.id, fixado_em: new Date().toISOString() };
+  if (!demo) {
+    const { error } = await supabase.from('chat_mensagens')
+      .update(campos).eq('id', m.id);
+    if (error) { alert('Não foi possível fixar. Rode o SQL atualizado e tente de novo.'); return; }
+  }
+  Object.assign(m, campos);
+  desenharMensagens(true);
+}
+
+async function trocarFoto(arquivo) {
+  const v = validarFotoPerfil(arquivo);
+  if (!v.ok) { alert(v.erro); return; }
+  if (demo) {
+    fotoUrls.set(eu.id, URL.createObjectURL(arquivo));
+    desenharMeFoto(); desenharMensagens(true); desenharEquipe();
+    return;
+  }
+  const caminho = caminhoAnexo(eu.id, crypto.randomUUID(),
+    `foto-perfil.${arquivo.name.split('.').pop()}`);
+  const { error: erroUpload } = await supabase.storage.from('chat-anexos')
+    .upload(caminho, arquivo, { contentType: v.tipo, upsert: false });
+  if (erroUpload) { alert('Não foi possível enviar a foto. Tente de novo.'); return; }
+  const antiga = eu.foto_path;
+  const { error } = await supabase.from('chat_perfis')
+    .update({ foto_path: caminho }).eq('id', eu.id);
+  if (error) {
+    await supabase.storage.from('chat-anexos').remove([caminho]);
+    alert('Não foi possível salvar a foto. Rode o SQL atualizado e tente de novo.');
+    return;
+  }
+  eu.foto_path = caminho;
+  const meu = perfis.get(eu.id); if (meu) meu.foto_path = caminho;
+  if (antiga) await supabase.storage.from('chat-anexos').remove([antiga]);
+  await carregarFotos();
+  desenharMeFoto(); desenharMensagens(true); atualizarNaoLidas();
+}
+
+$('fotoBtn').addEventListener('click', () => $('fotoInput').click());
+$('meAvatar').addEventListener('click', () => $('fotoInput').click());
+$('fotoInput').addEventListener('change', () => {
+  const arquivo = $('fotoInput').files?.[0];
+  $('fotoInput').value = '';
+  if (arquivo) trocarFoto(arquivo);
+});
+
+function desenharPainel() {
+  const lista = $('painelLista');
+  lista.replaceChildren();
+  const pessoas = ordenarPerfisPainel(
+    [...perfis.entries()].map(([id, p]) => ({ id, ...p })));
+  for (const pessoa of pessoas) {
+    const item = document.createElement('div'); item.className = 'painel-item';
+    const quem = document.createElement('div'); quem.className = 'quem';
+    const nome = document.createElement('strong'); nome.textContent = pessoa.nome;
+    const sub = document.createElement('small');
+    sub.textContent = pessoa.id === eu.id ? 'Você (responsável)' : rotuloPapel(pessoa.papel);
+    quem.append(nome, sub);
+    const estado = document.createElement('span');
+    estado.className = `estado ${pessoa.ativo ? 'ativo' : 'pendente'}`;
+    estado.textContent = pessoa.ativo ? 'Ativo' : 'Aguardando liberação';
+    const setor = document.createElement('select');
+    setor.setAttribute('aria-label', `Setor de ${pessoa.nome}`);
+    for (const papel of PAPEIS) {
+      const opt = document.createElement('option');
+      opt.value = papel.id; opt.textContent = papel.rotulo;
+      opt.selected = papel.id === pessoa.papel;
+      setor.append(opt);
+    }
+    setor.disabled = pessoa.id === eu.id;
+    setor.onchange = () => atualizarPerfilPainel(pessoa.id, { papel: setor.value });
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = pessoa.ativo ? 'secondary' : 'primary';
+    btn.textContent = pessoa.ativo ? 'Desativar' : 'Liberar';
+    btn.disabled = pessoa.id === eu.id;
+    btn.onclick = () => {
+      if (pessoa.ativo && !confirm(`Desativar ${pessoa.nome}? A pessoa perde o acesso ao chat.`)) return;
+      atualizarPerfilPainel(pessoa.id, { ativo: !pessoa.ativo });
+    };
+    item.append(avatarEl(pessoa.id, pessoa), quem, estado, setor, btn);
+    lista.append(item);
+  }
+}
+
+async function atualizarPerfilPainel(id, campos) {
+  $('painelErro').textContent = '';
+  if (!demo) {
+    const { error } = await supabase.from('chat_perfis').update(campos).eq('id', id);
+    if (error) {
+      $('painelErro').textContent = 'Não foi possível salvar. Rode o SQL atualizado no Supabase e tente de novo.';
+      desenharPainel();
+      return;
+    }
+  }
+  const pessoa = perfis.get(id);
+  if (pessoa) Object.assign(pessoa, campos);
+  desenharPainel(); atualizarNaoLidas();
+}
+
+$('painelBtn').addEventListener('click', () => {
+  $('painelErro').textContent = '';
+  desenharPainel();
+  $('painelView').hidden = false;
+});
+$('painelFechar').addEventListener('click', () => { $('painelView').hidden = true; });
+$('painelView').addEventListener('click', ev => {
+  if (ev.target === $('painelView')) $('painelView').hidden = true;
+});
 
 // --- PWA instalável ---
 // Service worker guarda SÓ a casca (HTML/CSS/JS/ícones); mensagem, anexo,

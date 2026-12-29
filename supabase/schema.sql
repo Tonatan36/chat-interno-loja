@@ -10,6 +10,10 @@
 -- confere quem é e ativa (ver fim deste arquivo). Para isso, no Supabase:
 -- Authentication > Providers > Email: signup LIGADO e Confirm email
 -- DESLIGADO (o e-mail interno não recebe mensagem). Ver README.
+-- Melhorias 28/12/2026 (rodar de novo, idempotente): aviso sonoro/notificação
+-- (só no navegador), painel do responsável (liberar/desativar/corrigir setor
+-- sem SQL), responder + reação 👍, fixar aviso no topo (responsável), foto de
+-- perfil privada e editar/apagar a própria mensagem. Busca NÃO entra.
 
 create extension if not exists pgcrypto;
 
@@ -18,12 +22,14 @@ create table if not exists public.chat_perfis (
   nome text not null,
   papel text not null default 'vendedor' check (papel in ('vendedor','caixa','adm','suporte','responsavel')),
   ativo boolean not null default false,
+  foto_path text,
   criado_em timestamptz not null default now()
 );
 
 -- Se a tabela já existia com default true, corrige: perfil novo nasce pendente.
 alter table public.chat_perfis alter column ativo set default false;
 alter table public.chat_perfis alter column papel set default 'vendedor';
+alter table public.chat_perfis add column if not exists foto_path text;
 -- Setores novos em tabela já criada (idempotente): troca o check antigo
 -- (vendedor/responsavel) pelo novo. Não apaga perfil nenhum.
 alter table public.chat_perfis drop constraint if exists chat_perfis_papel_check;
@@ -49,9 +55,15 @@ create table if not exists public.chat_mensagens (
   anexo_nome text,
   anexo_tipo text,
   anexo_tamanho bigint check (anexo_tamanho is null or anexo_tamanho between 1 and 10485760),
+  responde_a uuid references public.chat_mensagens(id) on delete set null,
+  editado_em timestamptz,
+  apagado_em timestamptz,
+  fixado boolean not null default false,
+  fixado_por uuid references public.chat_perfis(id),
+  fixado_em timestamptz,
   criado_em timestamptz not null default now(),
   constraint chat_mensagens_conteudo_check
-    check (coalesce(btrim(texto), '') <> '' or anexo_path is not null),
+    check (apagado_em is not null or coalesce(btrim(texto), '') <> '' or anexo_path is not null),
   constraint chat_mensagens_destino_check
     check ((sala_id is not null) <> (destinatario_id is not null)),
   constraint chat_mensagens_privado_outro_check
@@ -68,12 +80,20 @@ alter table public.chat_mensagens alter column texto drop not null;
 alter table public.chat_mensagens add column if not exists destinatario_id uuid
   references public.chat_perfis(id);
 alter table public.chat_mensagens alter column sala_id drop not null;
+-- Responder/editar/apagar/fixar em tabela já criada (idempotente):
+alter table public.chat_mensagens add column if not exists responde_a uuid
+  references public.chat_mensagens(id) on delete set null;
+alter table public.chat_mensagens add column if not exists editado_em timestamptz;
+alter table public.chat_mensagens add column if not exists apagado_em timestamptz;
+alter table public.chat_mensagens add column if not exists fixado boolean not null default false;
+alter table public.chat_mensagens add column if not exists fixado_por uuid references public.chat_perfis(id);
+alter table public.chat_mensagens add column if not exists fixado_em timestamptz;
+-- Apagada pode ficar sem texto/anexo (apagar limpa o conteúdo): troca o check.
+alter table public.chat_mensagens drop constraint if exists chat_mensagens_conteudo_check;
+alter table public.chat_mensagens add constraint chat_mensagens_conteudo_check
+  check (apagado_em is not null or coalesce(btrim(texto), '') <> '' or anexo_path is not null);
 do $$
 begin
-  if not exists (select 1 from pg_constraint where conname = 'chat_mensagens_conteudo_check') then
-    alter table public.chat_mensagens add constraint chat_mensagens_conteudo_check
-      check (coalesce(btrim(texto), '') <> '' or anexo_path is not null);
-  end if;
   if not exists (select 1 from pg_constraint where conname = 'chat_mensagens_destino_check') then
     alter table public.chat_mensagens add constraint chat_mensagens_destino_check
       check ((sala_id is not null) <> (destinatario_id is not null));
@@ -108,6 +128,15 @@ create table if not exists public.chat_leituras_privadas (
   check (usuario_id <> outro_id)
 );
 
+-- Reação 👍 (uma por pessoa por mensagem).
+create table if not exists public.chat_reacoes (
+  mensagem_id uuid not null references public.chat_mensagens(id) on delete cascade,
+  usuario_id uuid not null references public.chat_perfis(id) on delete cascade,
+  emoji text not null default '👍' check (emoji = '👍'),
+  criado_em timestamptz not null default now(),
+  primary key (mensagem_id, usuario_id, emoji)
+);
+
 insert into public.chat_salas (id, nome, descricao, ordem) values
   ('geral',   'Geral',    'Avisos rápidos de toda a loja', 1),
   ('balcao',  'Balcão',   'Atendimento e pedidos do balcão', 2),
@@ -129,6 +158,52 @@ as $$
 $$;
 revoke all on function public.chat_eh_equipe() from public, anon;
 grant execute on function public.chat_eh_equipe() to authenticated;
+
+-- Quem é o responsável ativo (painel de liberação e fixar aviso).
+create or replace function public.chat_eh_responsavel()
+returns boolean
+language sql stable security definer set search_path = public
+as $$
+  select exists (
+    select 1 from public.chat_perfis
+    where id = auth.uid() and ativo and papel = 'responsavel'
+  );
+$$;
+revoke all on function public.chat_eh_responsavel() from public, anon;
+grant execute on function public.chat_eh_responsavel() to authenticated;
+
+-- Posso ver esta mensagem? Sala: equipe ativa. Privada: só autor/destinatário.
+create or replace function public.chat_pode_ver_mensagem(p_id uuid)
+returns boolean
+language sql stable security definer set search_path = public
+as $$
+  select public.chat_eh_equipe() and exists (
+    select 1 from public.chat_mensagens m
+    where m.id = p_id
+      and (m.sala_id is not null or m.autor_id = auth.uid() or m.destinatario_id = auth.uid())
+  );
+$$;
+revoke all on function public.chat_pode_ver_mensagem(uuid) from public, anon;
+grant execute on function public.chat_pode_ver_mensagem(uuid) to authenticated;
+
+-- Responder só mensagem da MESMA conversa (mesma sala ou mesmo par privado):
+-- não dá para citar privada alheia numa sala nem o contrário.
+create or replace function public.chat_resposta_valida(
+  p_responde_a uuid, p_sala_id text, p_destinatario_id uuid)
+returns boolean
+language sql stable security definer set search_path = public
+as $$
+  select p_responde_a is null or exists (
+    select 1 from public.chat_mensagens m
+    where m.id = p_responde_a
+      and ((p_sala_id is not null and m.sala_id = p_sala_id)
+        or (p_destinatario_id is not null and m.sala_id is null
+            and ((m.autor_id = auth.uid() and m.destinatario_id = p_destinatario_id)
+              or (m.autor_id = p_destinatario_id and m.destinatario_id = auth.uid()))))
+  );
+$$;
+revoke all on function public.chat_resposta_valida(uuid, text, uuid) from public, anon;
+grant execute on function public.chat_resposta_valida(uuid, text, uuid) to authenticated;
 
 -- Perfil ativo? (para só mandar privado para quem já foi liberado)
 create or replace function public.chat_perfil_ativo(p_id uuid)
@@ -156,25 +231,98 @@ as $$
              or m.autor_id = auth.uid()
              or m.destinatario_id = auth.uid())
     )
+    -- Foto de perfil: equipe ativa lê (link assinado), nunca público.
+    or exists (select 1 from public.chat_perfis pf where pf.foto_path = p_path)
   );
 $$;
 revoke all on function public.chat_pode_ler_anexo(text) from public, anon;
 grant execute on function public.chat_pode_ler_anexo(text) to authenticated;
+
+-- Proteção de colunas (RLS não limita coluna): pelo app, ninguém muda o
+-- próprio ativo/papel/nome; só o responsável libera/desativa/corrige setor
+-- (e não consegue se desativar/rebaixar, para não trancar o painel).
+-- No SQL Editor/Table Editor auth.uid() é nulo: continua funcionando.
+create or replace function public.chat_perfis_protege()
+returns trigger
+language plpgsql security definer set search_path = public
+as $$
+begin
+  if auth.uid() is null then return new; end if;
+  if public.chat_eh_responsavel() then
+    if new.id = auth.uid() then
+      new.ativo := true;
+      new.papel := 'responsavel';
+    end if;
+    return new;
+  end if;
+  new.ativo := old.ativo;
+  new.papel := old.papel;
+  new.nome := old.nome;
+  return new;
+end;
+$$;
+drop trigger if exists chat_perfis_protege_trg on public.chat_perfis;
+create trigger chat_perfis_protege_trg
+  before update on public.chat_perfis
+  for each row execute function public.chat_perfis_protege();
+
+-- Mensagem: destino/autor/citação nunca mudam pelo app. Autor edita/apaga a
+-- própria; fixar/desfixar é só do responsável, que não edita texto alheio.
+create or replace function public.chat_mensagens_protege()
+returns trigger
+language plpgsql security definer set search_path = public
+as $$
+begin
+  if auth.uid() is null then return new; end if;
+  new.autor_id := old.autor_id;
+  new.sala_id := old.sala_id;
+  new.destinatario_id := old.destinatario_id;
+  new.responde_a := old.responde_a;
+  new.criado_em := old.criado_em;
+  if not public.chat_eh_responsavel() and new.apagado_em is null then
+    new.fixado := old.fixado;
+    new.fixado_por := old.fixado_por;
+    new.fixado_em := old.fixado_em;
+  end if;
+  if old.autor_id <> auth.uid() then
+    new.texto := old.texto;
+    new.anexo_path := old.anexo_path;
+    new.anexo_nome := old.anexo_nome;
+    new.anexo_tipo := old.anexo_tipo;
+    new.anexo_tamanho := old.anexo_tamanho;
+    new.editado_em := old.editado_em;
+    new.apagado_em := old.apagado_em;
+  end if;
+  return new;
+end;
+$$;
+drop trigger if exists chat_mensagens_protege_trg on public.chat_mensagens;
+create trigger chat_mensagens_protege_trg
+  before update on public.chat_mensagens
+  for each row execute function public.chat_mensagens_protege();
 
 alter table public.chat_perfis    enable row level security;
 alter table public.chat_salas     enable row level security;
 alter table public.chat_mensagens enable row level security;
 alter table public.chat_leituras  enable row level security;
 alter table public.chat_leituras_privadas enable row level security;
+alter table public.chat_reacoes  enable row level security;
 
 -- Sem policies para anon. Só remove/recria policies com prefixo chat_,
 -- nunca policies de outros sistemas que dividem o projeto.
 drop policy if exists "chat_equipe_le_perfis"      on public.chat_perfis;
 drop policy if exists "chat_proprio_le_perfil"     on public.chat_perfis;
 drop policy if exists "chat_proprio_cria_perfil_pendente" on public.chat_perfis;
+drop policy if exists "chat_responsavel_atualiza_perfis" on public.chat_perfis;
+drop policy if exists "chat_proprio_atualiza_foto" on public.chat_perfis;
 drop policy if exists "chat_equipe_le_salas"       on public.chat_salas;
 drop policy if exists "chat_equipe_le_mensagens"   on public.chat_mensagens;
 drop policy if exists "chat_equipe_envia_mensagem" on public.chat_mensagens;
+drop policy if exists "chat_autor_edita_mensagem" on public.chat_mensagens;
+drop policy if exists "chat_responsavel_fixa_mensagem" on public.chat_mensagens;
+drop policy if exists "chat_equipe_le_reacoes" on public.chat_reacoes;
+drop policy if exists "chat_equipe_reage" on public.chat_reacoes;
+drop policy if exists "chat_dono_remove_reacao" on public.chat_reacoes;
 drop policy if exists "chat_dono_le_leituras"      on public.chat_leituras;
 drop policy if exists "chat_dono_grava_leituras"   on public.chat_leituras;
 drop policy if exists "chat_dono_atualiza_leituras" on public.chat_leituras;
@@ -192,8 +340,10 @@ create policy "chat_proprio_le_perfil" on public.chat_perfis
 -- Cadastro na hora: cria SÓ o próprio perfil, sempre pendente, no setor
 -- escolhido (vendedor/caixa/adm/suporte). 'responsavel' NÃO entra aqui:
 -- ninguém se declara responsável; só o responsável promove depois.
--- Não há policy de update para o usuário: ninguém se ativa nem se promove
--- sozinho. Quem ativa é o responsável no SQL Editor/Table Editor.
+-- Update em chat_perfis: só o responsável (painel: liberar/desativar/corrigir
+-- setor) e o próprio usuário para a foto — o trigger chat_perfis_protege
+-- trava ativo/papel/nome para quem não é responsável, então ninguém se
+-- ativa nem se promove sozinho.
 create policy "chat_proprio_cria_perfil_pendente" on public.chat_perfis
   for insert to authenticated
   with check (
@@ -202,6 +352,21 @@ create policy "chat_proprio_cria_perfil_pendente" on public.chat_perfis
     and papel in ('vendedor','caixa','adm','suporte')
     and char_length(btrim(nome)) between 2 and 60
   );
+
+-- Painel do responsável: liberar, desativar e corrigir setor sem SQL.
+-- O trigger impede o responsável de se desativar/rebaixar.
+create policy "chat_responsavel_atualiza_perfis" on public.chat_perfis
+  for update to authenticated
+  using (public.chat_eh_responsavel())
+  with check (public.chat_eh_responsavel()
+    and papel in ('vendedor','caixa','adm','suporte','responsavel'));
+
+-- Foto de perfil: o próprio usuário atualiza o seu perfil (só a foto muda,
+-- o trigger protege ativo/papel/nome). Pendente também pode pôr foto.
+create policy "chat_proprio_atualiza_foto" on public.chat_perfis
+  for update to authenticated
+  using (id = auth.uid())
+  with check (id = auth.uid());
 
 create policy "chat_equipe_le_salas" on public.chat_salas
   for select to authenticated using (public.chat_eh_equipe());
@@ -227,7 +392,36 @@ create policy "chat_equipe_envia_mensagem" on public.chat_mensagens
          or (sala_id is null and destinatario_id is not null
              and destinatario_id <> auth.uid()
              and public.chat_perfil_ativo(destinatario_id)))
+    and coalesce(fixado, false) = false
+    and apagado_em is null and editado_em is null
+    and public.chat_resposta_valida(responde_a, sala_id, destinatario_id)
   );
+
+-- Editar/apagar: só a própria mensagem, ainda não apagada. Apagar é suave
+-- (apagado_em + limpa texto/anexo na tela); o trigger trava o resto.
+create policy "chat_autor_edita_mensagem" on public.chat_mensagens
+  for update to authenticated
+  using (public.chat_eh_equipe() and autor_id = auth.uid() and apagado_em is null)
+  with check (public.chat_eh_equipe() and autor_id = auth.uid());
+
+-- Fixar/desfixar aviso no topo: só o responsável, mensagem visível p/ ele.
+create policy "chat_responsavel_fixa_mensagem" on public.chat_mensagens
+  for update to authenticated
+  using (public.chat_eh_responsavel()
+    and (sala_id is not null or autor_id = auth.uid() or destinatario_id = auth.uid()))
+  with check (public.chat_eh_responsavel());
+
+-- Reação 👍: lê/reage só em mensagem que pode ver (privada idem); remove a sua.
+create policy "chat_equipe_le_reacoes" on public.chat_reacoes
+  for select to authenticated using (public.chat_pode_ver_mensagem(mensagem_id));
+
+create policy "chat_equipe_reage" on public.chat_reacoes
+  for insert to authenticated
+  with check (usuario_id = auth.uid() and emoji = '👍'
+    and public.chat_pode_ver_mensagem(mensagem_id));
+
+create policy "chat_dono_remove_reacao" on public.chat_reacoes
+  for delete to authenticated using (usuario_id = auth.uid());
 
 create policy "chat_dono_le_leituras" on public.chat_leituras
   for select to authenticated using (usuario_id = auth.uid() and public.chat_eh_equipe());
@@ -306,21 +500,27 @@ create policy "chat_dono_apaga_anexo" on storage.objects
 
 -- Realtime das mensagens (idempotente: só adiciona se ainda não estiver).
 do $$
+declare t text;
 begin
-  if not exists (
-    select 1 from pg_publication_tables
-    where pubname = 'supabase_realtime'
-      and schemaname = 'public' and tablename = 'chat_mensagens'
-  ) then
-    alter publication supabase_realtime add table public.chat_mensagens;
-  end if;
+  foreach t in array array['chat_mensagens','chat_reacoes','chat_perfis'] loop
+    if not exists (
+      select 1 from pg_publication_tables
+      where pubname = 'supabase_realtime'
+        and schemaname = 'public' and tablename = t
+    ) then
+      execute format('alter publication supabase_realtime add table public.%I', t);
+    end if;
+  end loop;
 end $$;
 
 -- Conferência rápida (opcional): deve listar só objetos chat_ criados.
 -- select tablename from pg_tables where schemaname='public' and tablename like 'chat_%';
 
 -- ============================================================
--- LIBERAÇÃO (responsável): cada pessoa cria a conta na tela do chat
+-- LIBERAÇÃO (responsável): pelo PAINEL no próprio chat (botão ⚙️ Painel da
+-- equipe, só aparece para o responsável): liberar, desativar e corrigir o
+-- setor sem entrar no Supabase. Os comandos abaixo seguem valendo como
+-- reserva. Cada pessoa cria a conta na tela do chat
 -- (nome + senha + setor: vendedor/caixa/adm/suporte) e fica pendente.
 -- Confira pessoalmente quem é e o setor, e ative um por um:
 --

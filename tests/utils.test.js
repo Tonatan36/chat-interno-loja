@@ -103,8 +103,12 @@ test('cadastro: schema só aceita perfil próprio pendente, sem se liberar', asy
   assert.match(schema, /check \(papel in \('vendedor','caixa','adm','suporte','responsavel'\)\)/);
   assert.match(schema, /chat_proprio_le_perfil/);
   assert.match(schema, /alter column ativo set default false/);
-  // Nenhuma policy de update/delete em chat_perfis para o usuário se ativar.
-  assert.doesNotMatch(schema, /on public\.chat_perfis\s*\n\s*for (update|delete)/);
+  // Update em chat_perfis só responsável (painel) e próprio (foto), com
+  // trigger travando ativo/papel/nome: ninguém se ativa/promove sozinho.
+  assert.match(schema, /chat_responsavel_atualiza_perfis/);
+  assert.match(schema, /chat_proprio_atualiza_foto/);
+  assert.match(schema, /chat_perfis_protege/);
+  assert.doesNotMatch(schema, /on public\.chat_perfis\s*\n\s*for delete/);
   assert.match(app, /supabase\.auth\.signUp/);
   assert.match(app, /perfilPendente\(v\.nome, v\.papel\)/);
   assert.match(app, /rotuloPapel\(eu\.papel\)/);
@@ -238,4 +242,82 @@ test('PWA: manifest, ícones, SW só da casca e botão instalar', async () => {
   assert.match(html, /Adicionar à Tela de Início/);
   assert.match(app, /beforeinstallprompt/);
   assert.match(app, /serviceWorker\.register\('sw\.js'\)/);
+});
+
+test('melhorias: aviso só dos outros, fora da conversa ou aba escondida', async () => {
+  const { deveAvisar, tituloAviso, corpoAviso } = await import('../js/utils.js');
+  const sala = { tipo: 'sala', id: 'geral' };
+  const outra = { autor_id: 'ana', sala_id: 'balcao', texto: 'oi' };
+  const mesma = { autor_id: 'ana', sala_id: 'geral', texto: 'oi' };
+  const minha = { autor_id: 'eu', sala_id: 'balcao', texto: 'oi' };
+  const privada = { autor_id: 'ana', sala_id: null, destinatario_id: 'eu', texto: 'oi' };
+  assert.equal(deveAvisar(outra, 'eu', sala, false, true), true);
+  assert.equal(deveAvisar(mesma, 'eu', sala, false, true), false);
+  assert.equal(deveAvisar(mesma, 'eu', sala, true, true), true);
+  assert.equal(deveAvisar(minha, 'eu', sala, true, true), false);
+  assert.equal(deveAvisar(outra, 'eu', sala, true, false), false);
+  assert.equal(deveAvisar({ ...outra, apagado_em: 'x' }, 'eu', sala, true, true), false);
+  assert.match(tituloAviso(privada, 'Ana'), /privada/);
+  assert.match(tituloAviso(outra, 'Ana'), /Balcão/);
+  assert.equal(corpoAviso({ anexo_tipo: 'audio/webm' }), '🎤 Áudio');
+});
+
+test('melhorias: reação, fixado, citação, editar e painel', async () => {
+  const { resumoReacao, mensagemFixada, textoCitacao, podeEditarMensagem,
+    ordenarPerfisPainel, validarFotoPerfil } = await import('../js/utils.js');
+  const reacoes = [
+    { mensagem_id: 'm1', usuario_id: 'eu', emoji: '👍' },
+    { mensagem_id: 'm1', usuario_id: 'ana', emoji: '👍' },
+    { mensagem_id: 'm2', usuario_id: 'ana', emoji: '👍' },
+  ];
+  assert.deepEqual(resumoReacao(reacoes, 'm1', 'eu'), { total: 2, euReagi: true });
+  assert.deepEqual(resumoReacao(reacoes, 'm2', 'eu'), { total: 1, euReagi: false });
+  const msgs = [
+    { id: 'a', sala_id: 'geral', autor_id: 'ana', texto: 'um', fixado: true },
+    { id: 'b', sala_id: 'geral', autor_id: 'ana', texto: 'dois', fixado: true },
+    { id: 'c', sala_id: 'balcao', autor_id: 'ana', texto: 'três', fixado: true },
+    { id: 'd', sala_id: 'geral', autor_id: 'ana', texto: null, apagado_em: 'x', fixado: true },
+  ];
+  assert.equal(mensagemFixada(msgs, { tipo: 'sala', id: 'geral' }, 'eu').id, 'b');
+  assert.equal(textoCitacao({ apagado_em: 'x', texto: 'segredo' }), 'mensagem apagada');
+  assert.equal(textoCitacao(null), 'mensagem anterior');
+  assert.equal(podeEditarMensagem({ autor_id: 'eu' }, 'eu'), true);
+  assert.equal(podeEditarMensagem({ autor_id: 'ana' }, 'eu'), false);
+  assert.equal(podeEditarMensagem({ autor_id: 'eu', apagado_em: 'x' }, 'eu'), false);
+  assert.deepEqual(ordenarPerfisPainel([
+    { nome: 'Zé', ativo: true }, { nome: 'Maria', ativo: false }, { nome: 'Ana', ativo: true },
+  ]).map(p => p.nome), ['Maria', 'Ana', 'Zé']);
+  assert.equal(validarFotoPerfil({ name: 'eu.jpg', size: 1000, type: 'image/jpeg' }).ok, true);
+  assert.equal(validarFotoPerfil({ name: 'eu.pdf', size: 1000, type: 'application/pdf' }).ok, false);
+  assert.equal(validarFotoPerfil({ name: 'eu.jpg', size: 6 * 1024 * 1024, type: 'image/jpeg' }).ok, false);
+});
+
+test('melhorias: RLS painel/fixar/reagir/editar e tela completa, sem busca', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const schema = await readFile(new URL('../supabase/schema.sql', import.meta.url), 'utf8');
+  const app = await readFile(new URL('../js/app.js', import.meta.url), 'utf8');
+  const html = await readFile(new URL('../index.html', import.meta.url), 'utf8');
+  for (const nome of ['chat_reacoes', 'chat_eh_responsavel', 'chat_pode_ver_mensagem',
+    'chat_resposta_valida', 'chat_responsavel_atualiza_perfis',
+    'chat_responsavel_fixa_mensagem', 'chat_autor_edita_mensagem',
+    'chat_equipe_reage', 'foto_path', 'responde_a', 'apagado_em', 'fixado']) {
+    assert.ok(schema.includes(nome), `schema sem ${nome}`);
+  }
+  // Responsável não se desativa/rebaixa; autor não fixa; terceiro não edita.
+  assert.match(schema, /new\.ativo := true;\s*\n\s*new\.papel := 'responsavel'/);
+  assert.match(schema, /if not public\.chat_eh_responsavel\(\) and new\.apagado_em is null then\s*\n\s*new\.fixado := old\.fixado/);
+  assert.match(schema, /chat_autor_edita_mensagem[\s\S]*?autor_id = auth\.uid\(\) and apagado_em is null/);
+  assert.match(schema, /chat_equipe_reage[\s\S]*?chat_pode_ver_mensagem\(mensagem_id\)/);
+  assert.match(schema, /foto_path = p_path/);
+  for (const id of ['avisoBtn', 'painelBtn', 'painelView', 'fixadoBar', 'respostaBar', 'fotoBtn', 'fotoInput']) {
+    assert.ok(html.includes(`id="${id}"`), `html sem ${id}`);
+  }
+  for (const fn of ['avisarNovaMensagem', 'desenharPainel', 'responderA', 'alternarReacao',
+    'alternarFixado', 'trocarFoto', 'editarMensagem', 'apagarMensagem']) {
+    assert.ok(app.includes(fn), `app sem ${fn}`);
+  }
+  assert.match(app, /requestPermission/);
+  assert.match(app, /table: 'chat_reacoes'/);
+  // Item 4 (busca) ficou fora por decisão do Ewerton.
+  assert.doesNotMatch(html, /id="busca|Buscar conversa/);
 });

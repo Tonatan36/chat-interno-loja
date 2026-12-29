@@ -3,7 +3,7 @@
 Chat separado para a equipe — 4 vendedores, caixa, ADM e suporte (login
 próprio ou **Criar conta** na hora com nome + setor + senha, com liberação
 do responsável; o setor aparece no perfil, no online e nas mensagens), salas **Geral / Balcão / Entregas / Avisos**, **chat privado 1 a 1** (lista EQUIPE, clicar na pessoa), **PWA instalável** no celular/PC,
-mensagens em tempo real, **anexo de foto/PDF/arquivo**, **áudio gravado no navegador (🎤)**, quem está online e bolinha de não lidas. Abre no PC e no celular
+mensagens em tempo real, **anexo de foto/PDF/arquivo**, **áudio gravado no navegador (🎤)**, quem está online, bolinha de não lidas, **aviso sonoro + notificação (🔔 liga/desliga)**, **painel do responsável** (liberar/desativar/corrigir setor sem Supabase), **responder citando + reação 👍**, **fixar aviso no topo (📌 responsável)**, **foto de perfil privada** e **editar/apagar a própria mensagem**. Busca de conversa ficou fora por decisão do Ewerton (28/12/2026). Abre no PC e no celular
 pelo navegador. Nada automático para cliente.
 
 **Estado:** preparado localmente, **não publicado** e sem Supabase conectado.
@@ -150,8 +150,15 @@ node --test tests/utils.test.js
   pedido para outro domínio vai direto à rede. Offline abre a tela, mas
   conversar exige internet.
 
-## Limites desta primeira versão
-- Sem editar/apagar mensagem. Privado 1 a 1: só os dois leem/enviam (RLS), anexo/áudio privado idem.
+## Melhorias de 28/12/2026 (rodar o SQL de novo)
+Quem já ativou: rodar o `supabase/schema.sql` atualizado inteiro de novo
+(idempotente, só objetos `chat_`) para painel, responder/reagir, fixar,
+foto e editar/apagar funcionarem. Sem rodar, o chat abre igual, mas essas
+ações são recusadas pelo banco e a tela avisa para rodar o SQL.
+
+## Limites
+- Editar/apagar: só a própria mensagem (apagar é suave: vira “Mensagem apagada” e o anexo/áudio sai do bucket). Fixar/desfixar e painel: só o responsável, que não consegue se desativar/rebaixar pelo painel. Privado 1 a 1: só os dois leem/enviam/reagem (RLS), anexo/áudio privado idem; responder só cita mensagem da mesma conversa.
+- Aviso sonoro/notificação: só com a aba aberta (não é push com o app fechado); o navegador pode pedir permissão de notificação ao ligar o 🔔, e o som só destrava depois de um clique na página. Foto de perfil: JPG/PNG/WEBP/GIF até 5 MB, bucket privado com link assinado de 1 h.
 - Áudio: 1 por mensagem, até 5 minutos/10 MB, sem transcrição. Navegador
   antigo sem `MediaRecorder` (ex.: Safari muito velho) não grava — o site
   avisa na tela; ouvir funciona onde o player do navegador tocar webm/mp4.

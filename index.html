@@ -57,13 +57,16 @@
 <main id="appView" class="app" hidden>
   <aside class="sidebar">
     <div class="brand light"><span class="logo"><img src="f2e30d26-f081-4435-a977-0d5b37a580ae.png" alt="Logo Aço Forte" onerror="this.remove()"><span aria-hidden="true">AF</span></span><div><strong>Chat Interno</strong><small>da Loja</small></div></div>
-    <div class="me"><span id="meAvatar" class="avatar">E</span><div><strong id="meNome">—</strong><small><span id="meSetor">Equipe</span> · <i class="dot"></i> online agora</small></div></div>
+    <div class="me"><button id="meAvatar" class="avatar avatar-btn" type="button" title="Trocar minha foto de perfil" aria-label="Trocar minha foto de perfil">E</button><input id="fotoInput" type="file" hidden accept="image/jpeg,image/png,image/webp,image/gif"><div><strong id="meNome">—</strong><small><span id="meSetor">Equipe</span> · <i class="dot"></i> online agora</small></div></div>
     <h2>SALAS</h2>
     <nav id="salas"></nav>
     <h2>EQUIPE — PRIVADO 🔒</h2>
     <nav id="equipe" aria-label="Equipe ativa, conversa privada"></nav>
     <h2>ONLINE (<span id="onlineCount">0</span>)</h2>
     <ul id="onlineList" class="online"></ul>
+    <button id="avisoBtn" class="ghost" type="button" aria-pressed="false">🔕 Avisos desligados</button>
+    <button id="fotoBtn" class="ghost" type="button">📷 Minha foto</button>
+    <button id="painelBtn" class="ghost" type="button" hidden>⚙️ Painel da equipe</button>
     <button id="instalarBtn" class="ghost" type="button" hidden>📲 Instalar app</button>
     <p id="instalarIos" class="instalar-ios" hidden>No iPhone: toque em <strong>Compartilhar</strong> e depois em <strong>Adicionar à Tela de Início</strong>.</p>
     <button id="sairBtn" class="ghost">Sair</button>
@@ -74,7 +77,12 @@
       <div><h1 id="salaTitulo"># Sala Geral</h1><p id="salaSub">mensagens salvas na nuvem</p></div>
       <span class="pill"><i class="dot"></i> online</span>
     </header>
+    <div id="fixadoBar" class="fixado-bar" hidden></div>
     <div id="mensagens" class="mensagens" aria-live="polite"></div>
+    <div id="respostaBar" class="resposta-bar" hidden>
+      <span id="respostaInfo"></span>
+      <button id="respostaCancelar" type="button" aria-label="Cancelar responder ou editar">✕</button>
+    </div>
     <div id="anexoPreview" class="anexo-preview" hidden>
       <span aria-hidden="true">📎</span>
       <span id="anexoInfo"></span>
@@ -97,6 +105,15 @@
     </form>
   </section>
 </main>
+
+<section id="painelView" class="painel-wrap" hidden aria-label="Painel do responsável">
+  <div class="painel-card">
+    <header><div><h1>⚙️ Painel da equipe</h1><p>Liberar, desativar e corrigir o setor — sem entrar no Supabase.</p></div>
+    <button id="painelFechar" class="secondary" type="button">Fechar</button></header>
+    <p id="painelErro" class="erro" role="alert"></p>
+    <div id="painelLista" class="painel-lista"></div>
+  </div>
+</section>
 <script type="module" src="js/app.js"></script>
 </body>
 </html>

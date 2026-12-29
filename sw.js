@@ -1,7 +1,7 @@
 // Service worker: cache SÓ da casca do app (HTML/CSS/JS/ícones/manifest).
 // NUNCA guarda mensagens, anexos, áudio, login ou resposta do Supabase:
 // qualquer pedido para outro domínio (supabase.co, CDN) vai direto à rede.
-const CACHE = 'chat-loja-casca-v3';
+const CACHE = 'chat-loja-casca-v4';
 const CASCA = ['./', 'index.html', 'style.css', 'js/app.js', 'js/utils.js',
   'js/config.js', 'manifest.webmanifest', 'icons/icon.svg',
 ];

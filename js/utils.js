@@ -230,3 +230,83 @@ export function destinoMensagem(conversa, meuId) {
   if (!SALAS.some(s => s.id === conversa?.id)) return null;
   return { sala_id: conversa.id, destinatario_id: null };
 }
+
+// --- Melhorias 28/12: aviso, painel, responder/reagir, fixar, foto, editar/apagar ---
+// (Busca NÃO entra, por decisão do Ewerton.)
+
+export const REACAO_EMOJI = '👍';
+export const FOTO_PERFIL_MAX_BYTES = 5 * 1024 * 1024; // 5 MB
+export const FOTO_PERFIL_TIPOS = {
+  'image/jpeg': ['jpg', 'jpeg'], 'image/png': ['png'],
+  'image/webp': ['webp'], 'image/gif': ['gif'],
+};
+
+export function validarFotoPerfil(arquivo) {
+  if (!arquivo) return { ok: false, erro: 'Nenhuma foto escolhida.' };
+  const nome = String(arquivo.name || '').trim();
+  const tamanho = Number(arquivo.size || 0);
+  const tipo = String(arquivo.type || '').toLowerCase().split(';')[0].trim();
+  if (!tamanho) return { ok: false, erro: 'Foto vazia.' };
+  if (tamanho > FOTO_PERFIL_MAX_BYTES) return { ok: false, erro: 'Foto passou de 5 MB.' };
+  const extensoes = FOTO_PERFIL_TIPOS[tipo];
+  if (!extensoes || !extensoes.includes(extensaoArquivo(nome))) {
+    return { ok: false, erro: 'Envie uma foto JPG, PNG, WEBP ou GIF.' };
+  }
+  return { ok: true, nome, tamanho, tipo };
+}
+
+// Avisa só mensagem dos outros, com aviso ligado, e fora da conversa aberta
+// (ou com a aba escondida). A própria mensagem nunca apita.
+export function deveAvisar(m, meuId, conversaAtual, abaEscondida, avisoLigado) {
+  if (!avisoLigado || !m || m.autor_id === meuId || m.apagado_em) return false;
+  if (abaEscondida) return true;
+  return mensagensDaConversa([m], conversaAtual, meuId).length === 0;
+}
+
+export function tituloAviso(m, nomeAutor) {
+  const quem = nomeAutor || 'Equipe';
+  if (ehPrivada(m)) return `🔒 ${quem} mandou mensagem privada`;
+  const sala = SALAS.find(s => s.id === m.sala_id);
+  return `${quem} em # ${sala?.nome || 'Chat da Loja'}`;
+}
+
+export function corpoAviso(m) {
+  if (m?.texto) return String(m.texto).slice(0, 120);
+  if (ehAudio(m?.anexo_tipo)) return '🎤 Áudio';
+  if (m?.anexo_nome) return `📎 ${m.anexo_nome}`;
+  return 'Nova mensagem';
+}
+
+// Resumo da reação 👍 de uma mensagem: total + se eu já reagi.
+export function resumoReacao(reacoes, mensagemId, meuId) {
+  const lista = (reacoes || []).filter(r => r.mensagem_id === mensagemId && r.emoji === REACAO_EMOJI);
+  return { total: lista.length, euReagi: lista.some(r => r.usuario_id === meuId) };
+}
+
+// Aviso fixado da conversa aberta: o fixado mais recente, sem apagada.
+export function mensagemFixada(mensagens, conversa, meuId) {
+  const fixadas = mensagensDaConversa(mensagens, conversa, meuId)
+    .filter(m => m.fixado && !m.apagado_em);
+  return fixadas.length ? fixadas[fixadas.length - 1] : null;
+}
+
+// Trecho citado ao responder (sem vazar apagada).
+export function textoCitacao(m) {
+  if (!m) return 'mensagem anterior';
+  if (m.apagado_em) return 'mensagem apagada';
+  if (m.texto) return String(m.texto).slice(0, 140);
+  if (ehAudio(m.anexo_tipo)) return '🎤 Áudio';
+  if (m.anexo_nome) return `📎 ${m.anexo_nome}`;
+  return 'mensagem';
+}
+
+export function podeEditarMensagem(m, meuId) {
+  return Boolean(m && m.autor_id === meuId && !m.apagado_em);
+}
+
+// Painel do responsável: pendentes primeiro, depois ativos, por nome.
+export function ordenarPerfisPainel(perfis) {
+  return [...(perfis || [])].sort((a, b) =>
+    Number(Boolean(a.ativo)) - Number(Boolean(b.ativo))
+    || String(a.nome).localeCompare(String(b.nome), 'pt-BR'));
+}
