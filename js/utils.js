@@ -371,3 +371,43 @@ export function confirmacaoLeitura(m, meuId, leiturasSalasOutros = {},
   return { nivel, simbolo: nivel === 'enviado' ? '✓' : '✓✓',
     leitores, totalOutros: outrosAtivos.length };
 }
+
+// --- Ligação só de áudio 1 a 1 (WebRTC, sem vídeo) ---
+// Sinalização efêmera por Broadcast no canal privado DO PAR
+// (chat-ligacao-<idA>-<idB> ordenado): o SQL só deixa um dos dois entrar,
+// então terceiro não vê oferta/resposta/candidatos nem sabe que ligaram.
+// O áudio vai direto entre os navegadores (WebRTC). STUN público ajuda a
+// achar o caminho; SEM TURN pago, rede muito fechada (NAT simétrico,
+// firewall de empresa) pode impedir a ligação — limite avisado na tela.
+export const LIGACAO_ICE_SERVERS = [
+  { urls: 'stun:stun.l.google.com:19302' },
+  { urls: 'stun:stun1.l.google.com:19302' },
+];
+export const LIGACAO_TIPOS = ['oferta', 'resposta', 'candidato',
+  'recusada', 'encerrada', 'ocupado'];
+export const LIGACAO_TIMEOUT_MS = 45000;
+
+export function topicoLigacao(meuId, outroId) {
+  if (!meuId || !outroId || meuId === outroId) return null;
+  const [a, b] = [String(meuId), String(outroId)].sort();
+  return `chat-ligacao-${a}-${b}`;
+}
+
+// Payload confere? de = quem está no canal comigo, para = eu, tipo conhecido
+// e, fora a oferta nova, o mesmo id da ligação em curso.
+export function payloadLigacaoValido(payload, meuId, outroId, ligacaoIdAtual = null) {
+  if (!payload || payload.de !== outroId || payload.para !== meuId) return false;
+  if (!LIGACAO_TIPOS.includes(payload.tipo)) return false;
+  if (!payload.ligacao_id || typeof payload.ligacao_id !== 'string') return false;
+  if (payload.tipo === 'oferta') return true;
+  return Boolean(ligacaoIdAtual) && payload.ligacao_id === ligacaoIdAtual;
+}
+
+export function rotuloEstadoLigacao(estado, nome) {
+  return {
+    chamando: `Chamando ${nome}...`,
+    tocando: `${nome} está ligando (só áudio)`,
+    conectando: 'Conectando...',
+    'em-chamada': 'Em chamada',
+  }[estado] || estado || '';
+}

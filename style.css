@@ -109,3 +109,22 @@ button,input{font:inherit}.primary{background:#fece2e;color:#2b2d56;border:0;bor
 .msg .ticks.lido{color:#1d7fe0}
 .msg .ticks.lido-parcial{color:#98a2b8}
 @media(max-width:760px){.digitando-bar{margin:0 12px}}
+
+/* Ligação só de áudio 1 a 1 */
+.header-acoes{display:flex;gap:10px;align-items:center}
+.ligar-btn{background:#22c55e;color:#fff;border:0;border-radius:999px;padding:9px 16px;font-weight:800;cursor:pointer}
+.ligar-btn:hover{background:#16a34a}.ligar-btn:disabled{opacity:.55;cursor:wait}
+.ligacao-wrap{position:fixed;inset:0;background:#1d1f42d9;display:grid;place-items:center;padding:18px;z-index:60}
+.ligacao-wrap[hidden]{display:none}
+.ligacao-card{background:#fff;width:min(380px,100%);border-radius:22px;padding:28px;display:grid;gap:12px;justify-items:center;text-align:center}
+.ligacao-card h1{margin:0;font-size:24px}.ligacao-card p{margin:0;color:#667}
+.ligacao-avatar{width:84px;height:84px;border-radius:50%;background:#fece2e;color:#2b2d56;display:grid;place-items:center;font-size:36px;font-weight:900;overflow:hidden}
+.ligacao-avatar img{width:100%;height:100%;object-fit:cover}
+.ligacao-tempo{font-size:22px;font-weight:800;color:#2b2d56!important}
+.ligacao-acoes{display:flex;gap:10px;flex-wrap:wrap;justify-content:center}
+.ligacao-btn{border:0;border-radius:999px;padding:13px 20px;font-weight:800;cursor:pointer}
+.ligacao-btn.atender{background:#22c55e;color:#fff}
+.ligacao-btn.encerrar{background:#e11d48;color:#fff}
+.ligacao-btn.mudo{background:#eef2f8;color:#2b2d56;border:1px solid #d7deeb}
+.ligacao-btn.mudo[aria-pressed="true"]{background:#2b2d56;color:#fff}
+.ligacao-aviso{font-size:13px}

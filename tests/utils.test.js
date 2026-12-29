@@ -334,12 +334,12 @@ test('bug Avisos/Minha foto: handlers antes da sessão e cache versionado', asyn
   }
   assert.doesNotMatch(app, /^if \(demo\) iniciarDemo\(\);/m);
   // Tela nova nunca pode rodar com JS/CSS antigos do cache (foi o bug real).
-  assert.match(html, /js\/app\.js\?v=6/);
-  assert.match(html, /style\.css\?v=6/);
-  assert.match(app, /from '\.\/utils\.js\?v=6'/);
-  assert.match(app, /from '\.\/config\.js\?v=6'/);
-  assert.match(sw, /chat-loja-casca-v6/);
-  assert.match(sw, /js\/app\.js\?v=6/);
+  assert.match(html, /js\/app\.js\?v=7/);
+  assert.match(html, /style\.css\?v=7/);
+  assert.match(app, /from '\.\/utils\.js\?v=7'/);
+  assert.match(app, /from '\.\/config\.js\?v=7'/);
+  assert.match(sw, /chat-loja-casca-v7/);
+  assert.match(sw, /js\/app\.js\?v=7/);
   assert.match(app, /updateViaCache: 'none'/);
 });
 
@@ -424,4 +424,49 @@ test('digitando + ✓✓: canal privado no SQL, leituras sem vazar privado', asy
   assert.match(app, /confirmacaoLeitura/);
   // Digitando não grava: nenhum insert/update ligado a ele.
   assert.doesNotMatch(app, /digitando[\s\S]{0,200}\.insert\(/);
+});
+
+
+test('ligação só áudio: tópico do par, payload válido e STUN sem vídeo', async () => {
+  const { topicoLigacao, payloadLigacaoValido, LIGACAO_ICE_SERVERS,
+    rotuloEstadoLigacao } = await import('../js/utils.js');
+  assert.equal(topicoLigacao('bbb', 'aaa'), 'chat-ligacao-aaa-bbb');
+  assert.equal(topicoLigacao('aaa', 'bbb'), 'chat-ligacao-aaa-bbb');
+  assert.equal(topicoLigacao('eu', 'eu'), null);
+  assert.equal(topicoLigacao('eu', ''), null);
+  const oferta = { tipo: 'oferta', de: 'ana', para: 'eu', ligacao_id: 'L1' };
+  assert.equal(payloadLigacaoValido(oferta, 'eu', 'ana'), true);
+  // Terceiro fingindo ser a Ana / sinal para outra pessoa: recusado.
+  assert.equal(payloadLigacaoValido({ ...oferta, de: 'carlos' }, 'eu', 'ana'), false);
+  assert.equal(payloadLigacaoValido({ ...oferta, para: 'carlos' }, 'eu', 'ana'), false);
+  assert.equal(payloadLigacaoValido({ ...oferta, tipo: 'video' }, 'eu', 'ana'), false);
+  // Fora a oferta, só o id da ligação em curso.
+  const cand = { tipo: 'candidato', de: 'ana', para: 'eu', ligacao_id: 'L1' };
+  assert.equal(payloadLigacaoValido(cand, 'eu', 'ana', 'L1'), true);
+  assert.equal(payloadLigacaoValido(cand, 'eu', 'ana', 'L2'), false);
+  assert.equal(payloadLigacaoValido(cand, 'eu', 'ana'), false);
+  assert.ok(LIGACAO_ICE_SERVERS.every(s => String(s.urls).startsWith('stun:')));
+  assert.equal(rotuloEstadoLigacao('tocando', 'Ana'), 'Ana está ligando (só áudio)');
+});
+
+test('ligação: canal privado no SQL, botão e WebRTC sem vídeo no app', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const schema = await readFile(new URL('../supabase/schema.sql', import.meta.url), 'utf8');
+  const app = await readFile(new URL('../js/app.js', import.meta.url), 'utf8');
+  const html = await readFile(new URL('../index.html', import.meta.url), 'utf8');
+  assert.match(schema, /chat_pode_canal_ligacao/);
+  assert.match(schema, /chat_ligacao_recebe[\s\S]*?realtime\.messages/);
+  assert.match(schema, /chat_ligacao_envia[\s\S]*?chat_pode_canal_ligacao\(realtime\.topic\(\)\)/);
+  for (const id of ['ligarBtn', 'ligacaoView', 'ligacaoAtender', 'ligacaoMudo',
+    'ligacaoEncerrar', 'ligacaoTempo', 'ligacaoAudio']) {
+    assert.ok(html.includes(`id="${id}"`), `html sem ${id}`);
+  }
+  assert.match(app, /RTCPeerConnection/);
+  assert.match(app, /video: false/);
+  assert.doesNotMatch(app, /video: true|getDisplayMedia/);
+  assert.match(app, /event: 'ligacao'/);
+  assert.match(app, /assinarLigacoes/);
+  assert.match(app, /getAudioTracks/);
+  // Handlers da ligação antes da restauração da sessão (bug do cache/clique).
+  assert.ok(app.indexOf("$('ligarBtn').addEventListener") < app.indexOf('iniciarSessao();'));
 });

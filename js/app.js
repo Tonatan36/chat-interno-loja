@@ -1,5 +1,5 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
-import { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY } from './config.js?v=6';
+import { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY } from './config.js?v=7';
 import { SALAS, emailDoNome, validarMensagem, contarNaoLidas, horaCurta,
   validarAnexo, formatarTamanho, caminhoAnexo, validarCadastro, perfilPendente, rotuloPapel,
   escolherMimeAudio, mimeBaseAudio, nomeArquivoAudio, ehAudio, formatarDuracao,
@@ -7,7 +7,8 @@ import { SALAS, emailDoNome, validarMensagem, contarNaoLidas, horaCurta,
   validarFotoPerfil, deveAvisar, tituloAviso, corpoAviso, resumoReacao,
   mensagemFixada, textoCitacao, podeEditarMensagem, ordenarPerfisPainel,
   REACAO_EMOJI, topicoDigitando, payloadDigitandoValido, textoDigitando,
-  confirmacaoLeitura } from './utils.js?v=6';
+  confirmacaoLeitura, topicoLigacao, payloadLigacaoValido,
+  LIGACAO_ICE_SERVERS, LIGACAO_TIMEOUT_MS, rotuloEstadoLigacao } from './utils.js?v=7';
 
 const $ = id => document.getElementById(id);
 const demo = new URLSearchParams(location.search).has('demo');
@@ -47,6 +48,9 @@ let digitandoTimers = new Map();
 let ultimoDigitandoEnviado = 0;
 let euDigitando = false;
 let audioCtx = null; // 5 min: para sozinho p/ não passar de 10 MB
+let canaisLigacao = new Map(); // pessoa_id -> canal privado do par (sinalização)
+let ligacao = null; // { id, peerId, direcao, estado, pc, stream, oferta, ... }
+let toqueTimer = null;
 
 const DEMO_MSGS = [
   ['Carlos', 'vendedor', 'Pedido 126190 saiu para entrega, bairro Água Fria.', '15:42'],
@@ -119,11 +123,13 @@ function atualizarCabecalho() {
       ? `${rotuloPapel(pessoa.papel)} · conversa privada, só vocês dois veem`
       : 'conversa privada, só vocês dois veem';
     $('texto').placeholder = `Mensagem privada para ${pessoa?.nome || 'a pessoa'}...`;
+    $('ligarBtn').hidden = demo;
   } else {
     const sala = SALAS.find(s => s.id === conversaAtual.id);
     $('salaTitulo').textContent = `# Sala ${sala.nome}`;
     $('salaSub').textContent = demo ? 'MODO DEMO — dados fictícios, nada é salvo' : 'mensagens salvas na nuvem';
     $('texto').placeholder = 'Digite uma mensagem para a loja...';
+    $('ligarBtn').hidden = true;
   }
 }
 
@@ -535,7 +541,7 @@ function assinarRealtime() {
       perfis.set(p.id, { nome: p.nome, papel: p.papel, ativo: p.ativo, foto_path: p.foto_path });
       if (p.id === eu.id) { eu.papel = p.papel; eu.foto_path = p.foto_path; }
       if (fotoMudou) await carregarFotos();
-      mostrarApp(); desenharMensagens(true); atualizarNaoLidas();
+      mostrarApp(); desenharMensagens(true); atualizarNaoLidas(); assinarLigacoes();
       if (!$('painelView').hidden) desenharPainel();
     })
     .on('presence', { event: 'sync' }, () => {
@@ -596,6 +602,7 @@ async function entrarComSessao(user) {
   atualizarNaoLidas();
   assinarRealtime();
   assinarDigitando();
+  assinarLigacoes();
   await marcarConversaAtualLida();
 }
 
@@ -911,7 +918,10 @@ $('audioEnviar').addEventListener('click', async () => {
 });
 
 $('sairBtn').addEventListener('click', async () => {
+  if (ligacao) await encerrarLigacao(true);
   enviarDigitando(false);
+  for (const c of canaisLigacao.values()) if (supabase) await supabase.removeChannel(c).catch(() => null);
+  canaisLigacao.clear();
   if (canalDigitando && supabase) await supabase.removeChannel(canalDigitando);
   if (canal) await supabase.removeChannel(canal);
   if (supabase) await supabase.auth.signOut();
@@ -1241,6 +1251,277 @@ $('texto').addEventListener('input', () => {
   enviarDigitando(true);
 });
 $('texto').addEventListener('blur', () => enviarDigitando(false));
+
+// --- Ligação só de áudio 1 a 1 (WebRTC, sem vídeo) ---
+// Sinalização efêmera no canal privado DO PAR (chat-ligacao-<a>-<b>): assino
+// um canal com cada pessoa ativa, então a ligação toca mesmo fora da conversa
+// aberta. O áudio vai direto entre navegadores; STUN público, sem TURN pago:
+// rede muito fechada pode não completar (avisado na tela da ligação).
+async function assinarLigacoes() {
+  if (!supabase || !eu || demo) return;
+  const { data } = await supabase.auth.getSession().catch(() => ({ data: null }));
+  if (data?.session?.access_token) {
+    await supabase.realtime.setAuth(data.session.access_token).catch(() => null);
+  }
+  const ativos = new Set([...perfis.entries()]
+    .filter(([id, pessoa]) => id !== eu.id && pessoa.ativo !== false).map(([id]) => id));
+  for (const [id, canalPar] of canaisLigacao) {
+    if (!ativos.has(id)) {
+      canaisLigacao.delete(id);
+      await supabase.removeChannel(canalPar).catch(() => null);
+    }
+  }
+  for (const id of ativos) {
+    if (canaisLigacao.has(id)) continue;
+    const topico = topicoLigacao(eu.id, id);
+    if (!topico) continue;
+    const canalPar = supabase.channel(topico,
+      { config: { private: true, broadcast: { self: false } } })
+      .on('broadcast', { event: 'ligacao' }, ({ payload }) => receberSinalLigacao(id, payload))
+      .subscribe();
+    canaisLigacao.set(id, canalPar);
+  }
+}
+
+function enviarSinalLigacao(peerId, payload) {
+  const canalPar = canaisLigacao.get(peerId);
+  if (!canalPar) return Promise.resolve(false);
+  return canalPar.send({ type: 'broadcast', event: 'ligacao',
+    payload: { de: eu.id, para: peerId, ...payload } })
+    .then(r => r === 'ok').catch(() => false);
+}
+
+function desenharLigacao() {
+  const view = $('ligacaoView');
+  if (!ligacao) { view.hidden = true; return; }
+  const pessoa = perfis.get(ligacao.peerId);
+  const nome = pessoa?.nome || 'Equipe';
+  view.hidden = false;
+  $('ligacaoNome').textContent = nome;
+  $('ligacaoEstado').textContent = rotuloEstadoLigacao(ligacao.estado, nome)
+    + (pessoa ? ` · ${rotuloPapel(pessoa.papel)}` : '');
+  const avatar = $('ligacaoAvatar');
+  avatar.replaceChildren();
+  const url = fotoUrls.get(ligacao.peerId);
+  if (url) {
+    const img = document.createElement('img');
+    img.src = url; img.alt = `Foto de ${nome}`;
+    avatar.append(img);
+  } else avatar.textContent = nome.slice(0, 1).toUpperCase();
+  $('ligacaoAtender').hidden = ligacao.estado !== 'tocando';
+  $('ligacaoMudo').hidden = !['conectando', 'em-chamada'].includes(ligacao.estado);
+  $('ligacaoMudo').setAttribute('aria-pressed', String(Boolean(ligacao.mudo)));
+  $('ligacaoMudo').textContent = ligacao.mudo ? '🔊 Tirar mudo' : '🔇 Mudo';
+  $('ligacaoEncerrar').textContent = ligacao.estado === 'tocando' ? '📴 Recusar' : '📴 Encerrar';
+  $('ligacaoTempo').hidden = ligacao.estado !== 'em-chamada';
+  $('ligarBtn').disabled = true;
+}
+
+function tocarCampainha() {
+  pararCampainha();
+  const tocar = () => { tocarAviso(); };
+  tocar();
+  toqueTimer = setInterval(tocar, 2200);
+}
+function pararCampainha() {
+  if (toqueTimer) clearInterval(toqueTimer);
+  toqueTimer = null;
+}
+
+function limparLigacao() {
+  pararCampainha();
+  if (!ligacao) { $('ligacaoView').hidden = true; return; }
+  clearTimeout(ligacao.timeout);
+  clearInterval(ligacao.timer);
+  ligacao.stream?.getTracks().forEach(t => t.stop());
+  try { ligacao.pc?.close(); } catch { /* já fechada */ }
+  const audio = $('ligacaoAudio');
+  audio.pause(); audio.srcObject = null;
+  ligacao = null;
+  $('ligacaoView').hidden = true;
+  $('ligarBtn').disabled = false;
+}
+
+async function encerrarLigacao(avisar = true, motivo = 'encerrada') {
+  if (!ligacao) return;
+  const { peerId, id, estado } = ligacao;
+  if (avisar) {
+    await enviarSinalLigacao(peerId,
+      { tipo: estado === 'tocando' ? 'recusada' : motivo, ligacao_id: id });
+  }
+  limparLigacao();
+}
+
+function criarPeerLigacao() {
+  const pc = new RTCPeerConnection({ iceServers: LIGACAO_ICE_SERVERS });
+  pc.onicecandidate = ev => {
+    if (ev.candidate && ligacao) {
+      enviarSinalLigacao(ligacao.peerId, { tipo: 'candidato',
+        ligacao_id: ligacao.id, candidato: ev.candidate.toJSON() });
+    }
+  };
+  pc.ontrack = ev => {
+    const audio = $('ligacaoAudio');
+    audio.srcObject = ev.streams[0];
+    audio.play().catch(() => null);
+  };
+  pc.onconnectionstatechange = () => {
+    if (!ligacao || ligacao.pc !== pc) return;
+    if (pc.connectionState === 'connected') {
+      clearTimeout(ligacao.timeout);
+      ligacao.estado = 'em-chamada';
+      ligacao.inicio = Date.now();
+      $('ligacaoTempo').textContent = '0:00';
+      clearInterval(ligacao.timer);
+      ligacao.timer = setInterval(() => {
+        if (ligacao) $('ligacaoTempo').textContent =
+          formatarDuracao((Date.now() - ligacao.inicio) / 1000);
+      }, 1000);
+      desenharLigacao();
+    } else if (['failed', 'disconnected', 'closed'].includes(pc.connectionState)
+      && ligacao.estado !== 'tocando') {
+      const falhou = pc.connectionState === 'failed';
+      encerrarLigacao(true).then(() => {
+        if (falhou) alert('A ligação não completou. Rede muito fechada pode bloquear '
+          + 'sem servidor TURN. Tente de novo ou mande áudio na conversa.');
+      });
+    }
+  };
+  return pc;
+}
+
+async function abrirMicrofoneLigacao() {
+  if (!navigator.mediaDevices?.getUserMedia || typeof RTCPeerConnection === 'undefined') {
+    throw new Error('Este navegador não suporta ligação. Use Chrome/Edge atualizados.');
+  }
+  // SÓ áudio: video nunca é pedido.
+  return navigator.mediaDevices.getUserMedia({
+    audio: { echoCancellation: true, noiseSuppression: true }, video: false });
+}
+
+async function ligarPara(peerId) {
+  if (ligacao || demo || !eu) return;
+  const pessoa = perfis.get(peerId);
+  if (!pessoa || pessoa.ativo === false) { alert('Pessoa não está liberada no chat.'); return; }
+  if (!canaisLigacao.has(peerId)) await assinarLigacoes();
+  if (!canaisLigacao.has(peerId)) {
+    alert('Não foi possível abrir o canal da ligação. Rode o SQL atualizado e tente de novo.');
+    return;
+  }
+  ligacao = { id: crypto.randomUUID(), peerId, direcao: 'saindo',
+    estado: 'chamando', pc: null, stream: null, mudo: false, candidatos: [] };
+  desenharLigacao();
+  try {
+    ligacao.stream = await abrirMicrofoneLigacao();
+    if (!ligacao) return; // cancelou enquanto pedia o microfone
+    ligacao.pc = criarPeerLigacao();
+    ligacao.stream.getTracks().forEach(t => ligacao.pc.addTrack(t, ligacao.stream));
+    const oferta = await ligacao.pc.createOffer();
+    await ligacao.pc.setLocalDescription(oferta);
+    const ok = await enviarSinalLigacao(peerId,
+      { tipo: 'oferta', ligacao_id: ligacao.id, sdp: ligacao.pc.localDescription });
+    if (!ok) throw new Error('sinal');
+    ligacao.timeout = setTimeout(() => {
+      if (ligacao?.estado === 'chamando') {
+        encerrarLigacao(true).then(() =>
+          alert(`${pessoa.nome} não atendeu. A pessoa precisa estar com o chat aberto.`));
+      }
+    }, LIGACAO_TIMEOUT_MS);
+  } catch (e) {
+    limparLigacao();
+    alert(e?.name === 'NotAllowedError'
+      ? 'Microfone bloqueado. Permita o microfone no navegador para ligar.'
+      : 'Não foi possível ligar. Rode o SQL atualizado, confira o microfone e tente de novo.');
+  }
+}
+
+async function atenderLigacao() {
+  if (!ligacao || ligacao.estado !== 'tocando') return;
+  pararCampainha();
+  ligacao.estado = 'conectando';
+  desenharLigacao();
+  try {
+    ligacao.stream = await abrirMicrofoneLigacao();
+    if (!ligacao) return;
+    ligacao.pc = criarPeerLigacao();
+    ligacao.stream.getTracks().forEach(t => ligacao.pc.addTrack(t, ligacao.stream));
+    await ligacao.pc.setRemoteDescription(ligacao.oferta);
+    for (const c of ligacao.candidatos) await ligacao.pc.addIceCandidate(c).catch(() => null);
+    ligacao.candidatos = [];
+    const resposta = await ligacao.pc.createAnswer();
+    await ligacao.pc.setLocalDescription(resposta);
+    await enviarSinalLigacao(ligacao.peerId,
+      { tipo: 'resposta', ligacao_id: ligacao.id, sdp: ligacao.pc.localDescription });
+  } catch (e) {
+    await encerrarLigacao(true);
+    alert(e?.name === 'NotAllowedError'
+      ? 'Microfone bloqueado. Permita o microfone no navegador para atender.'
+      : 'Não foi possível atender. Confira o microfone e tente de novo.');
+  }
+}
+
+async function receberSinalLigacao(peerId, payload) {
+  if (!eu || demo) return;
+  if (!payloadLigacaoValido(payload, eu.id, peerId, ligacao?.id)) return;
+  if (payload.tipo === 'oferta') {
+    if (ligacao) { // ocupado: avisa sem derrubar a ligação atual
+      enviarSinalLigacao(peerId, { tipo: 'ocupado', ligacao_id: payload.ligacao_id });
+      return;
+    }
+    ligacao = { id: payload.ligacao_id, peerId, direcao: 'entrando',
+      estado: 'tocando', pc: null, stream: null, mudo: false,
+      oferta: payload.sdp, candidatos: [] };
+    desenharLigacao();
+    tocarCampainha();
+    const nome = perfis.get(peerId)?.nome || 'Equipe';
+    if ('Notification' in window && Notification.permission === 'granted') {
+      const n = new Notification(`📞 ${nome} está ligando`,
+        { body: 'Ligação só de áudio no Chat Interno da Loja', tag: `ligacao-${payload.ligacao_id}` });
+      n.onclick = () => { window.focus(); n.close(); };
+    }
+    ligacao.timeout = setTimeout(() => {
+      if (ligacao?.estado === 'tocando') encerrarLigacao(true);
+    }, LIGACAO_TIMEOUT_MS);
+    return;
+  }
+  if (!ligacao || ligacao.peerId !== peerId) return;
+  if (payload.tipo === 'resposta' && ligacao.direcao === 'saindo') {
+    pararCampainha();
+    ligacao.estado = 'conectando';
+    desenharLigacao();
+    try {
+      await ligacao.pc.setRemoteDescription(payload.sdp);
+      for (const c of ligacao.candidatos) await ligacao.pc.addIceCandidate(c).catch(() => null);
+      ligacao.candidatos = [];
+    } catch { await encerrarLigacao(true); }
+  } else if (payload.tipo === 'candidato') {
+    if (ligacao.pc?.remoteDescription) {
+      await ligacao.pc.addIceCandidate(payload.candidato).catch(() => null);
+    } else ligacao.candidatos.push(payload.candidato);
+  } else if (['recusada', 'encerrada', 'ocupado'].includes(payload.tipo)) {
+    const nome = perfis.get(peerId)?.nome || 'A pessoa';
+    const msg = payload.tipo === 'recusada' ? `${nome} recusou a ligação.`
+      : payload.tipo === 'ocupado' ? `${nome} está em outra ligação.` : null;
+    limparLigacao();
+    if (msg) alert(msg);
+  }
+}
+
+$('ligarBtn').addEventListener('click', () => {
+  if (conversaAtual.tipo === 'privado') ligarPara(conversaAtual.id);
+});
+$('ligacaoAtender').addEventListener('click', atenderLigacao);
+$('ligacaoEncerrar').addEventListener('click', () => encerrarLigacao(true));
+$('ligacaoMudo').addEventListener('click', () => {
+  if (!ligacao?.stream) return;
+  ligacao.mudo = !ligacao.mudo;
+  ligacao.stream.getAudioTracks().forEach(t => { t.enabled = !ligacao.mudo; });
+  desenharLigacao();
+});
+window.addEventListener('beforeunload', () => {
+  if (ligacao) enviarSinalLigacao(ligacao.peerId,
+    { tipo: 'encerrada', ligacao_id: ligacao.id });
+});
 
 // --- PWA instalável ---
 // Service worker guarda SÓ a casca (HTML/CSS/JS/ícones); mensagem, anexo,

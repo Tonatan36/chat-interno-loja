@@ -257,6 +257,22 @@ $$;
 revoke all on function public.chat_pode_canal_digitando(text) from public, anon;
 grant execute on function public.chat_pode_canal_digitando(text) to authenticated;
 
+-- Canal privado da LIGAÇÃO só de áudio (sinalização WebRTC efêmera, nada
+-- gravado; o áudio vai direto entre navegadores): chat-ligacao-<uuidA>-<uuidB>
+-- só p/ um dos dois do par. Terceiro não entra e não vê oferta/candidatos.
+create or replace function public.chat_pode_canal_ligacao(p_topico text)
+returns boolean
+language sql stable security definer set search_path = public
+as $$
+  select public.chat_eh_equipe() and (
+    p_topico ~ '^chat-ligacao-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+    and (substring(p_topico from 14 for 36) = auth.uid()::text
+         or substring(p_topico from 51 for 36) = auth.uid()::text)
+  );
+$$;
+revoke all on function public.chat_pode_canal_ligacao(text) from public, anon;
+grant execute on function public.chat_pode_canal_ligacao(text) to authenticated;
+
 -- Proteção de colunas (RLS não limita coluna): pelo app, ninguém muda o
 -- próprio ativo/papel/nome; só o responsável libera/desativa/corrige setor
 -- (e não consegue se desativar/rebaixar, para não trancar o painel).
@@ -536,6 +552,18 @@ create policy "chat_digitando_envia" on realtime.messages
   for insert to authenticated
   with check (extension in ('broadcast','presence')
          and public.chat_pode_canal_digitando(realtime.topic()));
+
+-- Ligação: mesma trava, só nos tópicos chat-ligacao-* do próprio par.
+drop policy if exists "chat_ligacao_recebe" on realtime.messages;
+drop policy if exists "chat_ligacao_envia" on realtime.messages;
+create policy "chat_ligacao_recebe" on realtime.messages
+  for select to authenticated
+  using (extension in ('broadcast','presence')
+         and public.chat_pode_canal_ligacao(realtime.topic()));
+create policy "chat_ligacao_envia" on realtime.messages
+  for insert to authenticated
+  with check (extension in ('broadcast','presence')
+         and public.chat_pode_canal_ligacao(realtime.topic()));
 
 -- Realtime das mensagens (idempotente: só adiciona se ainda não estiver).
 -- Leituras entram p/ o ✓✓ atualizar ao vivo (RLS limita quem recebe).

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Chat Interno da Loja</title>
-<link rel="stylesheet" href="style.css?v=6">
+<link rel="stylesheet" href="style.css?v=7">
 <link rel="manifest" href="manifest.webmanifest">
 <meta name="theme-color" content="#2b2d56">
 <link rel="icon" href="f2e30d26-f081-4435-a977-0d5b37a580ae.png">
@@ -75,7 +75,7 @@
   <section class="chat">
     <header>
       <div><h1 id="salaTitulo"># Sala Geral</h1><p id="salaSub">mensagens salvas na nuvem</p></div>
-      <span class="pill"><i class="dot"></i> online</span>
+      <span class="header-acoes"><button id="ligarBtn" class="ligar-btn" type="button" hidden title="Ligar (só áudio) para esta pessoa" aria-label="Ligar, só áudio">📞 Ligar</button><span class="pill"><i class="dot"></i> online</span></span>
     </header>
     <div id="fixadoBar" class="fixado-bar" hidden></div>
     <div id="digitandoBar" class="digitando-bar" hidden aria-live="polite"></div>
@@ -107,6 +107,22 @@
   </section>
 </main>
 
+<section id="ligacaoView" class="ligacao-wrap" hidden aria-label="Ligação de áudio">
+  <div class="ligacao-card" role="dialog" aria-modal="true" aria-labelledby="ligacaoNome">
+    <div id="ligacaoAvatar" class="ligacao-avatar">?</div>
+    <h1 id="ligacaoNome">—</h1>
+    <p id="ligacaoEstado" aria-live="polite">—</p>
+    <p id="ligacaoTempo" class="ligacao-tempo" hidden>0:00</p>
+    <div class="ligacao-acoes">
+      <button id="ligacaoAtender" class="ligacao-btn atender" type="button" hidden>📞 Atender</button>
+      <button id="ligacaoMudo" class="ligacao-btn mudo" type="button" hidden aria-pressed="false">🔇 Mudo</button>
+      <button id="ligacaoEncerrar" class="ligacao-btn encerrar" type="button">📴 Encerrar</button>
+    </div>
+    <p class="ligacao-aviso">Só áudio, sem vídeo. Se a rede for muito fechada a ligação pode não completar.</p>
+    <audio id="ligacaoAudio" autoplay playsinline hidden></audio>
+  </div>
+</section>
+
 <section id="painelView" class="painel-wrap" hidden aria-label="Painel do responsável">
   <div class="painel-card">
     <header><div><h1>⚙️ Painel da equipe</h1><p>Liberar, desativar e corrigir o setor — sem entrar no Supabase.</p></div>
@@ -115,6 +131,6 @@
     <div id="painelLista" class="painel-lista"></div>
   </div>
 </section>
-<script type="module" src="js/app.js?v=6"></script>
+<script type="module" src="js/app.js?v=7"></script>
 </body>
 </html>

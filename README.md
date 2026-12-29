@@ -3,7 +3,7 @@
 Chat separado para a equipe — 4 vendedores, caixa, ADM e suporte (login
 próprio ou **Criar conta** na hora com nome + setor + senha, com liberação
 do responsável; o setor aparece no perfil, no online e nas mensagens), salas **Geral / Balcão / Entregas / Avisos**, **chat privado 1 a 1** (lista EQUIPE, clicar na pessoa), **PWA instalável** no celular/PC,
-mensagens em tempo real, **anexo de foto/PDF/arquivo**, **áudio gravado no navegador (🎤)**, quem está online, bolinha de não lidas, **aviso sonoro + notificação (🔔 liga/desliga)**, **painel do responsável** (liberar/desativar/corrigir setor sem Supabase), **responder citando + reação 👍**, **fixar aviso no topo (📌 responsável)**, **foto de perfil privada** e **editar/apagar a própria mensagem**, **“está digitando...”** (efêmero, sem gravar) e **confirmar leitura ✓/✓✓**. Busca de conversa ficou fora por decisão do Ewerton (28/12/2026). Abre no PC e no celular
+mensagens em tempo real, **anexo de foto/PDF/arquivo**, **áudio gravado no navegador (🎤)**, quem está online, bolinha de não lidas, **aviso sonoro + notificação (🔔 liga/desliga)**, **painel do responsável** (liberar/desativar/corrigir setor sem Supabase), **responder citando + reação 👍**, **fixar aviso no topo (📌 responsável)**, **foto de perfil privada** e **editar/apagar a própria mensagem**, **“está digitando...”** (efêmero, sem gravar), **confirmar leitura ✓/✓✓** e **ligação só de áudio 1 a 1 (📞, sem vídeo)**. Busca de conversa ficou fora por decisão do Ewerton (28/12/2026). Abre no PC e no celular
 pelo navegador. Nada automático para cliente.
 
 **Estado:** preparado localmente, **não publicado** e sem Supabase conectado.
@@ -168,6 +168,18 @@ ações são recusadas pelo banco e a tela avisa para rodar o SQL.
   existiam (`chat_leituras`/`chat_leituras_privadas`, agora no Realtime p/
   atualizar ao vivo). RLS: leitura de sala a equipe vê (só horário);
   leitura privada só os dois do par veem — terceiro não vê nada.
+
+## Ligação só de áudio (rodar o SQL de novo)
+- Na conversa privada, botão **📞 Ligar**: toca para a pessoa (mesmo fora da
+  conversa aberta, com o chat aberto), ela **atende/recusa**; em chamada tem
+  **mudo**, **cronômetro** e **encerrar**. Sem vídeo: a câmera nunca é pedida.
+- Sinalização efêmera no canal privado do par (`chat-ligacao-<idA>-<idB>`,
+  policies `chat_ligacao_*`); nada é gravado. O áudio vai direto entre os
+  navegadores (WebRTC) com STUN público, **sem TURN pago**: rede muito
+  fechada (NAT simétrico/firewall) pode impedir a ligação — nesse caso,
+  mande áudio gravado na conversa. Sem o SQL novo, a ligação não abre o canal.
+- Quem recebe precisa estar com o chat aberto e logado (não é push com o
+  app fechado); microfone precisa de permissão no navegador.
 
 ## Limites
 - Editar/apagar: só a própria mensagem (apagar é suave: vira “Mensagem apagada” e o anexo/áudio sai do bucket). Fixar/desfixar e painel: só o responsável, que não consegue se desativar/rebaixar pelo painel. Privado 1 a 1: só os dois leem/enviam/reagem (RLS), anexo/áudio privado idem; responder só cita mensagem da mesma conversa.
