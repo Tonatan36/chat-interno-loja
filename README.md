@@ -141,7 +141,7 @@ node --test tests/utils.test.js
 - Quem já rodou o schema antigo: rodar o `schema.sql` atualizado de novo
   (idempotente) para o privado funcionar; sem isso, salas seguem normais e
   enviar privado é recusado pelo banco.
-- **PWA instalável:** `manifest.webmanifest` + ícones 192/512 + `sw.js`.
+- **PWA instalável:** `manifest.webmanifest` + ícones 192/512/maskable gerados da foto da logo Aço Forte enviada em 28/12/2026 (fundo amarelo da própria logo; maskable com margem de segurança) + `sw.js`. A mesma logo aparece no login, na tela de aguardando liberação e no cabeçalho lateral (`icons/icon-192.png`, com fallback "AF" se o PNG ainda não estiver no repositório). **Upload manual necessário:** o conector GitHub só sobe texto UTF-8, então os PNGs `icons/icon-192.png`, `icons/icon-512.png` e `icons/icon-maskable-512.png` precisam ser enviados pelo site do GitHub (repo → pasta `icons` → Add file → Upload files), substituindo os antigos se existirem. Sem esse upload, o PWA usa o `icon.svg` genérico e a tela mostra o fallback "AF".
   Botão **📲 Instalar app** aparece quando o navegador oferece
   (`beforeinstallprompt`, Chrome/Android/PC); no iPhone aparece a instrução
   Compartilhar → Adicionar à Tela de Início. O service worker guarda **só a

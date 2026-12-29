@@ -221,8 +221,10 @@ test('PWA: manifest, ícones, SW só da casca e botão instalar', async () => {
   const app = await readFile(new URL('../js/app.js', import.meta.url), 'utf8');
   const html = await readFile(new URL('../index.html', import.meta.url), 'utf8');
   assert.equal(manifest.display, 'standalone');
-  assert.deepEqual(manifest.icons.map(i => i.sizes), ['any', '192x192', '512x512', '512x512']);
-  for (const icone of ['icon-192.png', 'icon-512.png']) {
+  assert.deepEqual(manifest.icons.map(i => i.sizes), ['192x192', '512x512', '512x512', 'any']);
+  assert.equal(manifest.icons[2].src, 'icons/icon-maskable-512.png');
+  assert.equal(manifest.icons[2].purpose, 'maskable');
+  for (const icone of ['icon-192.png', 'icon-512.png', 'icon-maskable-512.png']) {
     assert.ok((await stat(new URL(`../icons/${icone}`, import.meta.url))).size > 500);
   }
   // SW: só próprio domínio/GET/casca; nada de Supabase em cache.
@@ -231,6 +233,7 @@ test('PWA: manifest, ícones, SW só da casca e botão instalar', async () => {
   assert.doesNotMatch(sw.replace(/^\/\/.*$/gm, ''), /supabase/i); // só comentário pode citar
   assert.match(html, /rel="manifest"/);
   assert.match(html, /apple-touch-icon/);
+  assert.equal((html.match(/icons\/icon-192\.png" alt="Logo Aço Forte"/g) || []).length, 3);
   assert.match(html, /id="instalarBtn"[^>]*hidden/);
   assert.match(html, /Adicionar à Tela de Início/);
   assert.match(app, /beforeinstallprompt/);
