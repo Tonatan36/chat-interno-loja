@@ -1,5 +1,5 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
-import { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY } from './config.js?v=8';
+import { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY } from './config.js?v=9';
 import { SALAS, emailDoNome, validarMensagem, contarNaoLidas, horaCurta,
   validarAnexo, formatarTamanho, caminhoAnexo, validarCadastro, perfilPendente, rotuloPapel,
   escolherMimeAudio, mimeBaseAudio, nomeArquivoAudio, ehAudio, formatarDuracao,
@@ -8,7 +8,10 @@ import { SALAS, emailDoNome, validarMensagem, contarNaoLidas, horaCurta,
   mensagemFixada, textoCitacao, podeEditarMensagem, ordenarPerfisPainel,
   REACAO_EMOJI, topicoDigitando, payloadDigitandoValido, textoDigitando,
   confirmacaoLeitura, topicoLigacao, payloadLigacaoValido,
-  LIGACAO_ICE_SERVERS, LIGACAO_TIMEOUT_MS, rotuloEstadoLigacao } from './utils.js?v=8';
+  LIGACAO_ICE_SERVERS, LIGACAO_TIMEOUT_MS, rotuloEstadoLigacao,
+  chaveDia, rotuloDia, agruparComAnterior, pertoDoFim, PAGINA_MENSAGENS,
+  chaveConversa, mesclarMensagens, nomeArquivoColado, rotuloConexao } from './utils.js?v=9';
+import { comprimirImagem } from './imagem.js?v=9';
 
 const $ = id => document.getElementById(id);
 const demo = new URLSearchParams(location.search).has('demo');
@@ -51,6 +54,12 @@ let audioCtx = null; // 5 min: para sozinho p/ não passar de 10 MB
 let canaisLigacao = new Map(); // pessoa_id -> canal privado do par (sinalização)
 let ligacao = null; // { id, peerId, direcao, estado, pc, stream, oferta, ... }
 let toqueTimer = null;
+let enviando = false;       // trava duplo envio (Enter repetido)
+let conversasEsgotadas = new Set(); // conversa sem página anterior
+let carregandoAnteriores = false;
+let fotoRenovacaoTimer = null;
+let ultimaRenovacaoFotos = 0;
+let estadoConexao = navigator.onLine === false ? 'offline' : 'online';
 
 const DEMO_MSGS = [
   ['Carlos', 'vendedor', 'Pedido 126190 saiu para entrega, bairro Água Fria.', '15:42'],
@@ -59,6 +68,22 @@ const DEMO_MSGS = [
   ['Pedro', 'suporte', 'Cliente do pedido 126192 ligou pedindo para entregar depois das 16h.', '15:48'],
   ['Carlos', 'vendedor', 'Anotado aqui na sala Entregas também, para não perder.', '15:49'],
 ];
+
+// Selo de conexão real: internet do aparelho + estado do canal Realtime.
+function atualizarConexao(estado) {
+  estadoConexao = estado;
+  const pill = $('conexaoPill');
+  if (!pill) return;
+  pill.className = `pill conexao-${estado}`;
+  pill.replaceChildren();
+  const dot = document.createElement('i'); dot.className = 'dot';
+  pill.append(dot, document.createTextNode(` ${rotuloConexao(estado)}`));
+  pill.title = estado === 'online' ? 'Conectado, mensagens em tempo real'
+    : estado === 'offline' ? 'Sem internet neste aparelho'
+    : 'Conexão caiu, tentando reconectar...';
+}
+window.addEventListener('offline', () => atualizarConexao('offline'));
+window.addEventListener('online', () => atualizarConexao('reconectando'));
 
 function mostrarApp() {
   $('loginView').hidden = true;
@@ -69,6 +94,7 @@ function mostrarApp() {
   desenharMeFoto();
   $('painelBtn').hidden = eu.papel !== 'responsavel';
   atualizarBotaoAviso();
+  atualizarConexao(demo ? 'online' : estadoConexao);
   desenharSalas();
   desenharEquipe();
   atualizarCabecalho();
@@ -179,6 +205,7 @@ function avatarEl(id, pessoa, classe = 'mini-avatar') {
   if (url) {
     const img = document.createElement('img');
     img.src = url; img.alt = `Foto de ${pessoa?.nome || 'equipe'}`;
+    img.onerror = () => renovarFotosExpiradas();
     span.append(img);
   } else {
     span.textContent = (pessoa?.nome || '?').slice(0, 1).toUpperCase();
@@ -193,6 +220,7 @@ function desenharMeFoto() {
   if (url) {
     const img = document.createElement('img');
     img.src = url; img.alt = 'Minha foto de perfil';
+    img.onerror = () => renovarFotosExpiradas();
     btn.append(img);
   } else btn.textContent = eu.nome.slice(0, 1).toUpperCase();
 }
@@ -268,27 +296,60 @@ function atualizarTicks() {
   }
 }
 
-function desenharMensagens(manterScroll = false) {
+// Scroll inteligente: mensagem nova só rola sozinha se a pessoa já estava
+// perto do fim (ou trocou de conversa / mandou a própria). Senão mantém a
+// posição de leitura e mostra o botão flutuante "↓ Novas mensagens".
+function desenharMensagens(manterScroll = false, forcarFim = false) {
   const box = $('mensagens');
   const scrollAntes = box.scrollTop;
+  const alturaAntes = box.scrollHeight;
+  const estavaPertoDoFim = pertoDoFim(box.scrollTop, box.scrollHeight, box.clientHeight);
   box.replaceChildren();
   desenharFixado();
-  for (const m of mensagensDaConversa(mensagens, conversaAtual, eu.id)) {
+  const daConversa = mensagensDaConversa(mensagens, conversaAtual, eu.id);
+  // Paginação: botão no topo quando pode haver página anterior.
+  if (!demo && daConversa.length >= PAGINA_MENSAGENS
+      && !conversasEsgotadas.has(chaveConversa(conversaAtual))) {
+    const btn = document.createElement('button');
+    btn.type = 'button'; btn.className = 'anteriores-btn';
+    btn.textContent = carregandoAnteriores
+      ? 'Carregando...' : '↑ Carregar mensagens anteriores';
+    btn.disabled = carregandoAnteriores;
+    btn.onclick = carregarAnteriores;
+    box.append(btn);
+  }
+  const agrupadas = agruparComAnterior(daConversa);
+  let diaAnterior = null;
+  daConversa.forEach((m, i) => {
+    const dia = chaveDia(m.criado_em);
+    if (dia && dia !== diaAnterior) {
+      const sep = document.createElement('div');
+      sep.className = 'dia-sep';
+      sep.textContent = rotuloDia(m.criado_em);
+      box.append(sep);
+      diaAnterior = dia;
+    }
+    const agrupada = agrupadas[i];
     const div = document.createElement('article');
-    div.className = 'msg' + (m.autor_id === eu.id ? ' minha' : '');
+    div.className = 'msg' + (m.autor_id === eu.id ? ' minha' : '')
+      + (agrupada ? ' agrupada' : '');
     const top = document.createElement('div'); top.className = 'top';
-    const autorLinha = document.createElement('span'); autorLinha.className = 'autor-linha';
-    const autor = document.createElement('strong');
-    const perfilAutor = perfis.get(m.autor_id);
-    const nomeAutor = perfilAutor?.nome || m.autor_nome || 'Equipe';
-    const papelAutor = perfilAutor?.papel || m.autor_papel;
-    autor.textContent = papelAutor ? `${nomeAutor} · ${rotuloPapel(papelAutor)}` : nomeAutor;
-    autorLinha.append(avatarEl(m.autor_id, perfilAutor || { nome: nomeAutor }), autor);
     const hora = document.createElement('time');
     hora.textContent = (m.hora || horaCurta(m.criado_em)) + (m.editado_em && !m.apagado_em ? ' · editado' : '');
     const ticks = ticksEl(m);
     if (ticks) hora.append(ticks);
-    top.append(autorLinha, hora);
+    if (!agrupada) {
+      const autorLinha = document.createElement('span'); autorLinha.className = 'autor-linha';
+      const autor = document.createElement('strong');
+      const perfilAutor = perfis.get(m.autor_id);
+      const nomeAutor = perfilAutor?.nome || m.autor_nome || 'Equipe';
+      const papelAutor = perfilAutor?.papel || m.autor_papel;
+      autor.textContent = papelAutor ? `${nomeAutor} · ${rotuloPapel(papelAutor)}` : nomeAutor;
+      autorLinha.append(avatarEl(m.autor_id, perfilAutor || { nome: nomeAutor }), autor);
+      top.append(autorLinha, hora);
+    } else {
+      top.append(hora);
+    }
     div.append(top);
     if (m.responde_a) {
       const citada = mensagens.find(x => x.id === m.responde_a);
@@ -313,10 +374,37 @@ function desenharMensagens(manterScroll = false) {
     const acoes = acoesMensagem(m);
     if (acoes.childNodes.length) div.append(acoes);
     box.append(div);
+  });
+  if (manterScroll) {
+    box.scrollTop = scrollAntes;
+  } else if (forcarFim || estavaPertoDoFim || !alturaAntes) {
+    box.scrollTop = box.scrollHeight;
+    esconderBotaoNovas();
+  } else {
+    box.scrollTop = scrollAntes;
+    mostrarBotaoNovas();
   }
-  box.scrollTop = manterScroll ? scrollAntes : box.scrollHeight;
 }
 
+function mostrarBotaoNovas() {
+  const btn = $('novasBtn');
+  if (btn) btn.hidden = false;
+}
+function esconderBotaoNovas() {
+  const btn = $('novasBtn');
+  if (btn) btn.hidden = true;
+}
+$('novasBtn')?.addEventListener('click', () => {
+  const box = $('mensagens');
+  box.scrollTop = box.scrollHeight;
+  esconderBotaoNovas();
+});
+$('mensagens')?.addEventListener('scroll', () => {
+  const box = $('mensagens');
+  if (pertoDoFim(box.scrollTop, box.scrollHeight, box.clientHeight)) {
+    esconderBotaoNovas();
+  }
+});
 
 function iconeAnexo(tipo) {
   if (ehAudio(tipo)) return '🎤';
@@ -425,7 +513,7 @@ async function trocarSala(salaId) {
   conversaAtual = { tipo: 'sala', id: salaId };
   limparDigitando();
   atualizarCabecalho();
-  desenharMensagens();
+  desenharMensagens(false, true);
   assinarDigitando();
   await marcarConversaAtualLida();
 }
@@ -437,28 +525,94 @@ async function trocarPrivado(pessoaId) {
   conversaAtual = { tipo: 'privado', id: pessoaId };
   limparDigitando();
   atualizarCabecalho();
-  desenharMensagens();
+  desenharMensagens(false, true);
   assinarDigitando();
   await marcarConversaAtualLida();
 }
 
+// Foto de perfil: link assinado de 1 h. Renova sozinho a cada 50 min e
+// também se uma imagem falhar (link expirado), com trava anti-loop.
 async function carregarFotos() {
   fotoUrls = new Map();
   if (!supabase) return;
   const comFoto = [...perfis.entries()].filter(([, p]) => p.foto_path);
-  if (!comFoto.length) return;
-  const { data } = await supabase.storage.from('chat-anexos')
-    .createSignedUrls(comFoto.map(([, p]) => p.foto_path), 3600);
-  (data || []).forEach((item, i) => {
-    if (item?.signedUrl) fotoUrls.set(comFoto[i][0], item.signedUrl);
-  });
+  if (comFoto.length) {
+    const { data } = await supabase.storage.from('chat-anexos')
+      .createSignedUrls(comFoto.map(([, p]) => p.foto_path), 3600);
+    (data || []).forEach((item, i) => {
+      if (item?.signedUrl) fotoUrls.set(comFoto[i][0], item.signedUrl);
+    });
+  }
+  clearTimeout(fotoRenovacaoTimer);
+  fotoRenovacaoTimer = setTimeout(async () => {
+    await carregarFotos();
+    if (eu) { desenharMeFoto(); desenharMensagens(true); atualizarNaoLidas(); }
+  }, 50 * 60 * 1000);
+}
+
+async function renovarFotosExpiradas() {
+  const agora = Date.now();
+  if (!supabase || !eu || agora - ultimaRenovacaoFotos < 60000) return;
+  ultimaRenovacaoFotos = agora;
+  await carregarFotos();
+  desenharMeFoto(); desenharMensagens(true); atualizarNaoLidas();
+}
+
+// Consulta de uma conversa (sala ou privado com uma pessoa), página de
+// PAGINA_MENSAGENS, opcionalmente só anteriores a um instante (paginação).
+// O RLS limita o privado aos dois do par; o filtro aqui é só de tela.
+function consultaConversa(conversa, antesDe = null) {
+  let q = supabase.from('chat_mensagens').select('*');
+  if (conversa.tipo === 'privado') {
+    q = q.is('sala_id', null).or(
+      `and(autor_id.eq.${eu.id},destinatario_id.eq.${conversa.id}),`
+      + `and(autor_id.eq.${conversa.id},destinatario_id.eq.${eu.id})`);
+  } else {
+    q = q.eq('sala_id', conversa.id);
+  }
+  if (antesDe) q = q.lt('criado_em', antesDe);
+  return q.order('criado_em', { ascending: false }).limit(PAGINA_MENSAGENS);
+}
+
+async function carregarAnteriores() {
+  if (carregandoAnteriores || demo || !supabase) return;
+  const daConversa = mensagensDaConversa(mensagens, conversaAtual, eu.id);
+  if (!daConversa.length) return;
+  carregandoAnteriores = true;
+  desenharMensagens(true);
+  try {
+    const { data, error } = await consultaConversa(
+      conversaAtual, daConversa[0].criado_em);
+    if (error) throw error;
+    const pagina = data || [];
+    if (pagina.length < PAGINA_MENSAGENS) {
+      conversasEsgotadas.add(chaveConversa(conversaAtual));
+    }
+    mensagens = mesclarMensagens(mensagens, pagina);
+    // Reações das mensagens recém-carregadas.
+    if (pagina.length) {
+      const { data: novasReacoes } = await supabase.from('chat_reacoes')
+        .select('*').in('mensagem_id', pagina.map(m => m.id));
+      for (const r of novasReacoes || []) {
+        if (!reacoes.some(x => x.mensagem_id === r.mensagem_id
+            && x.usuario_id === r.usuario_id)) reacoes.push(r);
+      }
+    }
+    // Mantém a posição de leitura: compensa a altura que entrou no topo.
+    const box = $('mensagens');
+    const alturaAntes = box.scrollHeight;
+    const scrollAntes = box.scrollTop;
+    carregandoAnteriores = false;
+    desenharMensagens(true);
+    box.scrollTop = scrollAntes + (box.scrollHeight - alturaAntes);
+  } catch {
+    carregandoAnteriores = false;
+    desenharMensagens(true);
+    alert('Não foi possível carregar as mensagens anteriores. Tente de novo.');
+  }
 }
 
 async function carregarTudo() {
-  const { data: msgs, error } = await supabase.from('chat_mensagens')
-    .select('*').order('criado_em', { ascending: false }).limit(400);
-  if (error) throw error;
-  mensagens = (msgs || []).reverse();
   let listaPerfis = (await supabase.from('chat_perfis')
     .select('id,nome,papel,ativo,foto_path')).data;
   if (!listaPerfis) {
@@ -468,11 +622,42 @@ async function carregarTudo() {
   }
   perfis = new Map(listaPerfis.map(p => [p.id,
     { nome: p.nome, papel: p.papel, ativo: p.ativo, foto_path: p.foto_path }]));
+  // Paginação por conversa: últimas PAGINA_MENSAGENS de cada sala e de
+  // cada privado (antes era um limite global: uma sala ativa escondia o
+  // histórico das outras). Fixada antiga entra junto, para o aviso do topo
+  // não sumir quando a página não alcança a mensagem fixada.
+  conversasEsgotadas = new Set();
+  const conversas = [
+    ...SALAS.map(sala => ({ tipo: 'sala', id: sala.id })),
+    ...[...perfis.entries()]
+      .filter(([id, pessoa]) => id !== eu.id && pessoa.ativo !== false)
+      .map(([id]) => ({ tipo: 'privado', id })),
+  ];
+  const paginas = await Promise.all(conversas.map(async conversa => {
+    const { data, error } = await consultaConversa(conversa);
+    if (error) throw error;
+    const pagina = data || [];
+    if (pagina.length < PAGINA_MENSAGENS) {
+      conversasEsgotadas.add(chaveConversa(conversa));
+    }
+    let fixada = [];
+    if (conversa.tipo === 'sala') {
+      const { data: f } = await supabase.from('chat_mensagens').select('*')
+        .eq('sala_id', conversa.id).eq('fixado', true)
+        .order('criado_em', { ascending: false }).limit(1);
+      fixada = f || [];
+    }
+    return [...pagina, ...fixada];
+  }));
+  mensagens = mesclarMensagens([], paginas.flat());
   const [{ data: listaLeituras }, { data: listaLeiturasPrivadas }, { data: listaReacoes }] =
     await Promise.all([
       supabase.from('chat_leituras').select('*'),
       supabase.from('chat_leituras_privadas').select('*'),
-      supabase.from('chat_reacoes').select('*'),
+      mensagens.length
+        ? supabase.from('chat_reacoes').select('*')
+            .in('mensagem_id', mensagens.map(m => m.id))
+        : Promise.resolve({ data: [] }),
     ]);
   leituras = {}; leiturasSalasOutros = {};
   for (const l of listaLeituras || []) {
@@ -496,7 +681,7 @@ function assinarRealtime() {
       // RLS: privada só chega aqui para autor/destinatário, nunca para a sala.
       avisarNovaMensagem(m);
       if (mensagensDaConversa([m], conversaAtual, eu.id).length) {
-        desenharMensagens(); marcarConversaAtualLida();
+        desenharMensagens(false, m.autor_id === eu.id); marcarConversaAtualLida();
       } else atualizarNaoLidas();
     })
     .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'chat_mensagens' }, ({ new: m }) => {
@@ -548,8 +733,8 @@ function assinarRealtime() {
     })
     .on('presence', { event: 'sync' }, () => {
       const estado = canal.presenceState();
-      const pessoas = Object.values(estado).flat().filter(p => p.nome);
-      const unicos = [...new Map(pessoas.map(p => [p.nome, p])).values()];
+      const pessoas = Object.values(estado).flat().filter(p => p.nome && p.id);
+      const unicos = [...new Map(pessoas.map(p => [p.id, p])).values()];
       onlineIds = new Set(pessoas.map(p => p.id).filter(Boolean));
       desenharEquipe(contarNaoLidasPrivadas(mensagens, leiturasPrivadas, eu.id));
       $('onlineCount').textContent = String(unicos.length);
@@ -562,7 +747,14 @@ function assinarRealtime() {
       }));
     })
     .subscribe(async status => {
-      if (status === 'SUBSCRIBED') await canal.track({ id: eu.id, nome: eu.nome, papel: eu.papel });
+      if (status === 'SUBSCRIBED') {
+        atualizarConexao('online');
+        await canal.track({ id: eu.id, nome: eu.nome, papel: eu.papel });
+      } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+        atualizarConexao(navigator.onLine === false ? 'offline' : 'reconectando');
+      } else if (status === 'CLOSED' && navigator.onLine === false) {
+        atualizarConexao('offline');
+      }
     });
 }
 
@@ -600,7 +792,7 @@ async function entrarComSessao(user) {
   eu = { id: perfil.id, nome: perfil.nome, papel: perfil.papel, foto_path: perfil.foto_path || null };
   await carregarTudo();
   mostrarApp();
-  desenharMensagens();
+  desenharMensagens(false, true);
   atualizarNaoLidas();
   assinarRealtime();
   assinarDigitando();
@@ -649,7 +841,7 @@ function iniciarDemo() {
     anexo_nome: 'audio-20261228-155100.webm', anexo_tipo: 'audio/webm', anexo_tamanho: 68400 });
   desenharSalas({ balcao: 2, avisos: 1 });
   desenharEquipe({ 'demo-Carlos': 1 });
-  desenharMensagens();
+  desenharMensagens(false, true);
 }
 
 function trocarModoAuth(modo) {
@@ -761,8 +953,7 @@ $('pendenteSair').addEventListener('click', async () => {
 
 $('anexoBtn').addEventListener('click', () => $('anexoInput').click());
 
-$('anexoInput').addEventListener('change', () => {
-  const arquivo = $('anexoInput').files?.[0];
+function escolherAnexo(arquivo) {
   if (!arquivo) return;
   const v = validarAnexo(arquivo);
   if (!v.ok) { alert(v.erro); limparAnexoPendente(); return; }
@@ -770,6 +961,24 @@ $('anexoInput').addEventListener('change', () => {
   $('anexoInfo').textContent = `${v.nome} · ${formatarTamanho(v.tamanho)}`;
   $('anexoPreview').hidden = false;
   $('texto').focus();
+}
+
+$('anexoInput').addEventListener('change', () => {
+  escolherAnexo($('anexoInput').files?.[0]);
+});
+
+// Colar imagem com Ctrl+V no campo de texto (print/foto da área de
+// transferência no PC): vira anexo pendente igual ao clipe 📎.
+$('texto').addEventListener('paste', ev => {
+  const itens = [...(ev.clipboardData?.items || [])]
+    .filter(item => item.kind === 'file' && item.type.startsWith('image/'));
+  if (!itens.length) return;
+  ev.preventDefault();
+  const bruto = itens[0].getAsFile();
+  if (!bruto) return;
+  const nome = nomeArquivoColado(bruto.type);
+  if (!nome) { alert('Imagem colada em formato não aceito. Use JPG, PNG, WEBP ou GIF.'); return; }
+  escolherAnexo(new File([bruto], nome, { type: bruto.type }));
 });
 
 $('anexoRemover').addEventListener('click', limparAnexoPendente);
@@ -783,7 +992,7 @@ async function enviarMensagem(texto, arquivo) {
       autor_nome: eu.nome, texto, criado_em: new Date().toISOString(),
       ...(arquivo ? { anexo_nome: arquivo.name, anexo_tipo: arquivo.type,
         anexo_tamanho: arquivo.size, anexo_url_local: URL.createObjectURL(arquivo) } : {}) });
-    desenharMensagens();
+    desenharMensagens(false, true);
     return true;
   }
   $('enviarBtn').disabled = true;
@@ -792,13 +1001,15 @@ async function enviarMensagem(texto, arquivo) {
   try {
     let anexo = {};
     if (arquivo) {
-      caminho = caminhoAnexo(eu.id, crypto.randomUUID(), arquivo.name);
+      // Foto grande é reduzida no aparelho antes de subir (bucket/4G).
+      const arquivoFinal = await comprimirImagem(arquivo);
+      caminho = caminhoAnexo(eu.id, crypto.randomUUID(), arquivoFinal.name);
       const { error: erroUpload } = await supabase.storage
         .from('chat-anexos')
-        .upload(caminho, arquivo, { contentType: mimeBaseAudio(arquivo.type) || arquivo.type, upsert: false });
+        .upload(caminho, arquivoFinal, { contentType: mimeBaseAudio(arquivoFinal.type) || arquivoFinal.type, upsert: false });
       if (erroUpload) throw erroUpload;
-      anexo = { anexo_path: caminho, anexo_nome: arquivo.name,
-        anexo_tipo: mimeBaseAudio(arquivo.type) || arquivo.type, anexo_tamanho: arquivo.size };
+      anexo = { anexo_path: caminho, anexo_nome: arquivoFinal.name,
+        anexo_tipo: mimeBaseAudio(arquivoFinal.type) || arquivoFinal.type, anexo_tamanho: arquivoFinal.size };
     }
     const destino = destinoMensagem(conversaAtual, eu.id);
     if (!destino) throw new Error('destino inválido');
@@ -820,6 +1031,7 @@ async function enviarMensagem(texto, arquivo) {
 
 $('enviarForm').addEventListener('submit', async ev => {
   ev.preventDefault();
+  if (enviando) return;
   const textoDigitado = $('texto').value.trim();
   const v = textoDigitado ? validarMensagem(textoDigitado) : { ok: true, texto: '' };
   if (!v.ok) { alert(v.erro); return; }
@@ -828,10 +1040,16 @@ $('enviarForm').addEventListener('submit', async ev => {
   const arquivo = anexoPendente;
   enviarDigitando(false);
   $('texto').value = '';
-  limparAnexoPendente();
-  const ok = await enviarMensagem(v.texto, arquivo);
-  if (ok) cancelarRespostaEdicao();
-  else if (v.texto) $('texto').value = v.texto;
+  // Anexo pendente só limpa DEPOIS de enviar: se a rede oscilar, o arquivo
+  // continua escolhido para tentar de novo sem procurar de novo.
+  enviando = true;
+  try {
+    const ok = await enviarMensagem(v.texto, arquivo);
+    if (ok) { limparAnexoPendente(); cancelarRespostaEdicao(); }
+    else if (v.texto) $('texto').value = v.texto;
+  } finally {
+    enviando = false;
+  }
 });
 
 // --- Áudio: 🎤 grava no navegador (MediaRecorder), Parar mostra o player
@@ -922,16 +1140,23 @@ $('audioCancelar').addEventListener('click', () => {
   else esconderBarraAudio();
 });
 $('audioEnviar').addEventListener('click', async () => {
-  if (!audioGravado) return;
+  if (!audioGravado || enviando) return;
   const arquivo = audioGravado;
   const textoDigitado = $('texto').value.trim();
   const v = textoDigitado ? validarMensagem(textoDigitado) : { ok: true, texto: '' };
   if (!v.ok) { alert(v.erro); return; }
   $('audioEnviar').disabled = true;
   $('audioCancelar').disabled = true;
-  const ok = await enviarMensagem(v.texto, arquivo);
-  $('audioEnviar').disabled = false;
-  $('audioCancelar').disabled = false;
+  enviando = true;
+  let ok = false;
+  try {
+    ok = await enviarMensagem(v.texto, arquivo);
+  } finally {
+    enviando = false;
+    $('audioEnviar').disabled = false;
+    $('audioCancelar').disabled = false;
+  }
+  // Se falhar, o áudio gravado continua no player para enviar de novo.
   if (ok) { enviarDigitando(false); $('texto').value = ''; cancelarRespostaEdicao(); esconderBarraAudio(); }
 });
 
@@ -1101,10 +1326,11 @@ async function trocarFoto(arquivo) {
     desenharMeFoto(); desenharMensagens(true); desenharEquipe();
     return;
   }
+  const fotoFinal = await comprimirImagem(arquivo, 512);
   const caminho = caminhoAnexo(eu.id, crypto.randomUUID(),
-    `foto-perfil.${arquivo.name.split('.').pop()}`);
+    `foto-perfil.${fotoFinal.name.split('.').pop()}`);
   const { error: erroUpload } = await supabase.storage.from('chat-anexos')
-    .upload(caminho, arquivo, { contentType: v.tipo, upsert: false });
+    .upload(caminho, fotoFinal, { contentType: fotoFinal.type, upsert: false });
   if (erroUpload) { alert('Não foi possível enviar a foto. Tente de novo.'); return; }
   const antiga = eu.foto_path;
   const { error } = await supabase.from('chat_perfis')

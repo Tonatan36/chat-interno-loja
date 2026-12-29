@@ -228,7 +228,7 @@ test('PWA: manifest, ícones, SW só da casca e botão instalar', async () => {
   assert.deepEqual(manifest.icons.map(i => i.sizes), ['192x192', '512x512', '512x512', 'any']);
   assert.deepEqual(manifest.icons.map(i => i.src), ['f2e30d26-f081-4435-a977-0d5b37a580ae.png', 'b508e298-d612-4aa7-b433-33fc69c27b01.png', 'ffde9ae9-e227-4a19-95af-6cda81dbb1c4.png', 'icons/icon.svg']);
   assert.equal(manifest.icons[2].purpose, 'maskable');
-  for (const icone of ['icon-192.png', 'icon-512.png', 'icon-maskable-512.png']) {
+  for (const icone of ['icon-192.png', 'icon-512.png', 'icon-512-maskable.png']) {
     assert.ok((await stat(new URL(`../icons/${icone}`, import.meta.url))).size > 500);
   }
   // SW: só próprio domínio/GET/casca; nada de Supabase em cache.
@@ -334,12 +334,12 @@ test('bug Avisos/Minha foto: handlers antes da sessão e cache versionado', asyn
   }
   assert.doesNotMatch(app, /^if \(demo\) iniciarDemo\(\);/m);
   // Tela nova nunca pode rodar com JS/CSS antigos do cache (foi o bug real).
-  assert.match(html, /js\/app\.js\?v=8/);
-  assert.match(html, /style\.css\?v=8/);
-  assert.match(app, /from '\.\/utils\.js\?v=8'/);
-  assert.match(app, /from '\.\/config\.js\?v=8'/);
-  assert.match(sw, /chat-loja-casca-v8/);
-  assert.match(sw, /js\/app\.js\?v=8/);
+  assert.match(html, /js\/app\.js\?v=9/);
+  assert.match(html, /style\.css\?v=9/);
+  assert.match(app, /from '\.\/utils\.js\?v=9'/);
+  assert.match(app, /from '\.\/config\.js\?v=9'/);
+  assert.match(sw, /chat-loja-casca-v9/);
+  assert.match(sw, /js\/app\.js\?v=9/);
   assert.match(app, /updateViaCache: 'none'/);
 });
 
@@ -490,5 +490,119 @@ test('mobile: menu gaveta ☰, conversa tela cheia, fecha ao escolher', async ()
   assert.match(app, /async function trocarSala\(salaId\) \{\s*fecharMenuMobile\(\);/);
   assert.match(app, /async function trocarPrivado\(pessoaId\) \{\s*fecharMenuMobile\(\);/);
   assert.ok(app.indexOf("$('menuBtn')") < app.indexOf('iniciarSessao();'));
-  assert.ok(html.includes('style.css?v=8') && html.includes('js/app.js?v=8'));
+  assert.ok(html.includes('style.css?v=9') && html.includes('js/app.js?v=9'));
+});
+
+test('fases 1-2: package module, online por id, trigger apagada sem fixar', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const pkg = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
+  assert.equal(pkg.type, 'module');
+  const app = await readFile(new URL('../js/app.js', import.meta.url), 'utf8');
+  const schema = await readFile(new URL('../supabase/schema.sql', import.meta.url), 'utf8');
+  const readme = await readFile(new URL('../README.md', import.meta.url), 'utf8');
+  // Duas pessoas com o mesmo nome não colidem no online.
+  assert.match(app, /new Map\(pessoas\.map\(p => \[p\.id, p\]\)\)/);
+  assert.doesNotMatch(app, /pessoas\.map\(p => \[p\.nome, p\]\)/);
+  // Apagada nunca fixada, nem por update manual.
+  assert.match(schema, /if new\.apagado_em is not null then\s*\n\s*new\.fixado := false;/);
+  // README alinhado: config já preenchida, publicado.
+  assert.match(readme, /js\/config\.js` já está preenchido/);
+  assert.doesNotMatch(readme, /não publicado/);
+});
+
+test('fase 2: divisória de data, agrupar seguidas e scroll inteligente', async () => {
+  const { rotuloDia, chaveDia, agruparComAnterior, pertoDoFim } =
+    await import('../js/utils.js');
+  const agora = new Date(2026, 11, 28, 22, 0);
+  assert.equal(rotuloDia(new Date(2026, 11, 28, 9, 0).toISOString(), agora), 'Hoje');
+  assert.equal(rotuloDia(new Date(2026, 11, 27, 9, 0).toISOString(), agora), 'Ontem');
+  assert.equal(rotuloDia(new Date(2026, 11, 20, 9, 0).toISOString(), agora), '20/12');
+  assert.equal(rotuloDia(new Date(2025, 11, 20, 9, 0).toISOString(), agora), '20/12/2025');
+  assert.equal(chaveDia(new Date(2026, 0, 5, 1, 0).toISOString()), '2026-01-05');
+  const base = new Date(2026, 11, 28, 10, 0).getTime();
+  const msgs = [
+    { autor_id: 'ana', criado_em: new Date(base).toISOString() },
+    { autor_id: 'ana', criado_em: new Date(base + 60000).toISOString() },
+    { autor_id: 'ana', criado_em: new Date(base + 20 * 60000).toISOString() },
+    { autor_id: 'carlos', criado_em: new Date(base + 21 * 60000).toISOString() },
+    { autor_id: 'carlos', criado_em: new Date(base + 24 * 3600000).toISOString() },
+  ];
+  assert.deepEqual(agruparComAnterior(msgs), [false, true, false, false, false]);
+  assert.equal(pertoDoFim(900, 1000, 100), true);
+  assert.equal(pertoDoFim(0, 1000, 100), false);
+  const { readFile } = await import('node:fs/promises');
+  const html = await readFile(new URL('../index.html', import.meta.url), 'utf8');
+  const css = await readFile(new URL('../style.css', import.meta.url), 'utf8');
+  const app = await readFile(new URL('../js/app.js', import.meta.url), 'utf8');
+  assert.ok(html.includes('id="novasBtn"'));
+  assert.match(app, /mostrarBotaoNovas/);
+  assert.match(app, /className = 'dia-sep'/);
+  // Desktop travado em 100dvh, só mensagens rolam; sem o @media antigo.
+  assert.match(css, /\.app\{display:grid;grid-template-columns:300px 1fr;height:100dvh;min-height:100dvh;overflow:hidden\}/);
+  assert.match(css, /\.chat\{display:flex;flex-direction:column;min-width:0;min-height:0\}/);
+  assert.doesNotMatch(css, /grid-template-columns:repeat\(4,1fr\)/);
+  // Colar imagem Ctrl+V.
+  assert.match(app, /addEventListener\('paste'/);
+  assert.match(app, /nomeArquivoColado/);
+});
+
+test('fase 3: compressão, foto renovada, conexão, manter anexo, paginação', async () => {
+  const { dimensoesComprimidas, nomeArquivoColado, rotuloConexao,
+    mesclarMensagens, chaveConversa, PAGINA_MENSAGENS } = await import('../js/utils.js');
+  assert.deepEqual(dimensoesComprimidas(3200, 1600), { largura: 1600, altura: 800, reduziu: true });
+  assert.deepEqual(dimensoesComprimidas(800, 600), { largura: 800, altura: 600, reduziu: false });
+  assert.match(nomeArquivoColado('image/png', new Date(2026, 11, 28, 22, 5, 9)),
+    /^print-20261228-220509\.png$/);
+  assert.equal(nomeArquivoColado('application/pdf'), null);
+  assert.equal(rotuloConexao('offline'), 'offline');
+  assert.equal(rotuloConexao('reconectando'), 'reconectando...');
+  assert.equal(PAGINA_MENSAGENS, 100);
+  assert.equal(chaveConversa({ tipo: 'sala', id: 'geral' }), 'sala:geral');
+  assert.equal(chaveConversa({ tipo: 'privado', id: 'ana' }), 'privado:ana');
+  const mescladas = mesclarMensagens(
+    [{ id: 'b', criado_em: '2026-12-28T10:01:00Z' }],
+    [{ id: 'a', criado_em: '2026-12-28T10:00:00Z' },
+     { id: 'b', criado_em: '2026-12-28T10:01:00Z' }]);
+  assert.deepEqual(mescladas.map(m => m.id), ['a', 'b']);
+  const { readFile } = await import('node:fs/promises');
+  const app = await readFile(new URL('../js/app.js', import.meta.url), 'utf8');
+  const imagem = await readFile(new URL('../js/imagem.js', import.meta.url), 'utf8');
+  const html = await readFile(new URL('../index.html', import.meta.url), 'utf8');
+  const sw = await readFile(new URL('../sw.js', import.meta.url), 'utf8');
+  assert.match(imagem, /canvas\.toBlob/);
+  assert.match(imagem, /imageOrientation: 'from-image'/);
+  assert.match(app, /comprimirImagem\(arquivo\)/);
+  assert.match(app, /comprimirImagem\(arquivo, 512\)/);
+  assert.match(sw, /js\/imagem\.js\?v=9/);
+  // Foto de perfil renova em 50 min e no onerror.
+  assert.match(app, /50 \* 60 \* 1000/);
+  assert.match(app, /renovarFotosExpiradas/);
+  // Selo de conexão real.
+  assert.ok(html.includes('id="conexaoPill"'));
+  assert.match(app, /CHANNEL_ERROR/);
+  assert.match(app, /addEventListener\('offline'/);
+  // Falha de envio mantém anexo/áudio para tentar de novo.
+  assert.match(app, /if \(ok\) \{ limparAnexoPendente\(\); cancelarRespostaEdicao\(\); \}/);
+  assert.match(app, /áudio gravado continua no player/);
+  // Paginação por conversa, sem limite global antigo.
+  assert.doesNotMatch(app, /\.limit\(400\)/);
+  assert.match(app, /consultaConversa/);
+  assert.match(app, /carregarAnteriores/);
+  assert.match(app, /Carregar mensagens anteriores/);
+});
+
+test('fase 4: views KPI só responsável, sem privado, modularização segura', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const schema = await readFile(new URL('../supabase/schema.sql', import.meta.url), 'utf8');
+  for (const view of ['chat_kpi_volume_sala_hora', 'chat_kpi_leitura_avisos',
+    'chat_kpi_storage_mensal']) {
+    assert.match(schema, new RegExp(`create or replace view public\\.${view}\\s*\\nwith \\(security_invoker = true\\)`));
+    assert.match(schema, new RegExp(`revoke all on public\\.${view} from public, anon, authenticated;`));
+  }
+  assert.doesNotMatch(schema, /grant select on public\.chat_kpi/);
+  // Volume só de sala: privado fora do indicador.
+  assert.match(schema, /chat_kpi_volume_sala_hora[\s\S]*?where m\.sala_id is not null/);
+  const readme = await readFile(new URL('../README.md', import.meta.url), 'utf8');
+  assert.match(readme, /js\/imagem\.js/);
+  assert.match(readme, /chat_kpi_volume_sala_hora/);
 });

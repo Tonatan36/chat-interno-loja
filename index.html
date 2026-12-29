@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Chat Interno da Loja</title>
-<link rel="stylesheet" href="style.css?v=8">
+<link rel="stylesheet" href="style.css?v=9">
 <link rel="manifest" href="manifest.webmanifest">
 <meta name="theme-color" content="#2b2d56">
 <link rel="icon" href="f2e30d26-f081-4435-a977-0d5b37a580ae.png">
@@ -78,11 +78,14 @@
     <header>
       <button id="menuBtn" class="menu-btn" type="button" aria-label="Abrir menu de conversas" aria-expanded="false" aria-controls="sidebar">☰</button>
       <div class="chat-titulo"><h1 id="salaTitulo"># Sala Geral</h1><p id="salaSub">mensagens salvas na nuvem</p></div>
-      <span class="header-acoes"><button id="ligarBtn" class="ligar-btn" type="button" hidden title="Ligar (só áudio) para esta pessoa" aria-label="Ligar, só áudio">📞 Ligar</button><span class="pill"><i class="dot"></i> online</span></span>
+      <span class="header-acoes"><button id="ligarBtn" class="ligar-btn" type="button" hidden title="Ligar (só áudio) para esta pessoa" aria-label="Ligar, só áudio">📞 Ligar</button><span id="conexaoPill" class="pill conexao-online"><i class="dot"></i> online</span></span>
     </header>
     <div id="fixadoBar" class="fixado-bar" hidden></div>
     <div id="digitandoBar" class="digitando-bar" hidden aria-live="polite"></div>
-    <div id="mensagens" class="mensagens" aria-live="polite"></div>
+    <div class="mensagens-wrap">
+      <div id="mensagens" class="mensagens" aria-live="polite"></div>
+      <button id="novasBtn" class="novas-btn" type="button" hidden>↓ Novas mensagens</button>
+    </div>
     <div id="respostaBar" class="resposta-bar" hidden>
       <span id="respostaInfo"></span>
       <button id="respostaCancelar" type="button" aria-label="Cancelar responder ou editar">✕</button>
@@ -134,6 +137,6 @@
     <div id="painelLista" class="painel-lista"></div>
   </div>
 </section>
-<script type="module" src="js/app.js?v=8"></script>
+<script type="module" src="js/app.js?v=9"></script>
 </body>
 </html>

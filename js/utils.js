@@ -411,3 +411,98 @@ export function rotuloEstadoLigacao(estado, nome) {
     'em-chamada': 'Em chamada',
   }[estado] || estado || '';
 }
+
+// --- Fases 1-4 (28/12/2026): divisória de data, agrupar, scroll, paginação ---
+
+// Chave do dia LOCAL (AAAA-MM-DD): divisória muda à meia-noite da loja,
+// não à meia-noite UTC.
+export function chaveDia(iso) {
+  const d = new Date(iso);
+  if (Number.isNaN(d)) return '';
+  const p = n => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+
+// "Hoje" / "Ontem" / "28/12" (mesmo ano) / "28/12/2025".
+export function rotuloDia(iso, agora = new Date()) {
+  const d = new Date(iso);
+  if (Number.isNaN(d)) return '';
+  const hoje = chaveDia(agora);
+  const ontem = chaveDia(new Date(agora.getFullYear(), agora.getMonth(),
+    agora.getDate() - 1));
+  const chave = chaveDia(d);
+  if (chave === hoje) return 'Hoje';
+  if (chave === ontem) return 'Ontem';
+  const p = n => String(n).padStart(2, '0');
+  const base = `${p(d.getDate())}/${p(d.getMonth() + 1)}`;
+  return d.getFullYear() === agora.getFullYear() ? base : `${base}/${d.getFullYear()}`;
+}
+
+// Agrupar mensagens seguidas da mesma pessoa (até 5 min, mesmo dia):
+// a tela omite avatar/nome repetido nas seguintes.
+export const AGRUPAR_MAX_MS = 5 * 60 * 1000;
+export function agruparComAnterior(mensagens) {
+  return (mensagens || []).map((m, i) => {
+    const anterior = mensagens[i - 1];
+    if (!anterior || anterior.autor_id !== m.autor_id) return false;
+    if (chaveDia(anterior.criado_em) !== chaveDia(m.criado_em)) return false;
+    const diff = new Date(m.criado_em) - new Date(anterior.criado_em);
+    return diff >= 0 && diff <= AGRUPAR_MAX_MS;
+  });
+}
+
+// Scroll inteligente: perto do fim = pode rolar sozinho ao chegar mensagem.
+export function pertoDoFim(scrollTop, scrollHeight, clientHeight, margem = 140) {
+  return scrollHeight - scrollTop - clientHeight <= margem;
+}
+
+// Paginação por conversa: página de 100 por sala/privado (não mais 400
+// globais, que uma sala ativa podia esconder o histórico das outras).
+export const PAGINA_MENSAGENS = 100;
+export function chaveConversa(conversa) {
+  return conversa?.tipo === 'privado'
+    ? `privado:${conversa.id}` : `sala:${conversa?.id}`;
+}
+
+// Junta páginas sem duplicar (por id) e ordena por data.
+export function mesclarMensagens(atual, novas) {
+  const porId = new Map();
+  for (const m of [...(atual || []), ...(novas || [])]) {
+    if (m?.id) porId.set(m.id, m);
+  }
+  return [...porId.values()].sort((a, b) =>
+    new Date(a.criado_em) - new Date(b.criado_em));
+}
+
+// Compressão de foto: reduz mantendo proporção, sem ampliar.
+export function dimensoesComprimidas(largura, altura, maxLado = 1600) {
+  const maior = Math.max(largura, altura);
+  if (!maior || maior <= maxLado) {
+    return { largura, altura, reduziu: false };
+  }
+  const escala = maxLado / maior;
+  return {
+    largura: Math.max(1, Math.round(largura * escala)),
+    altura: Math.max(1, Math.round(altura * escala)),
+    reduziu: true,
+  };
+}
+
+// Nome para imagem colada com Ctrl+V (print da área de transferência).
+export function nomeArquivoColado(tipo, quando = new Date()) {
+  const ext = { 'image/jpeg': 'jpg', 'image/png': 'png',
+    'image/webp': 'webp', 'image/gif': 'gif' }[String(tipo || '').toLowerCase()];
+  if (!ext) return null;
+  const p = n => String(n).padStart(2, '0');
+  return `print-${quando.getFullYear()}${p(quando.getMonth() + 1)}${p(quando.getDate())}`
+    + `-${p(quando.getHours())}${p(quando.getMinutes())}${p(quando.getSeconds())}.${ext}`;
+}
+
+// Selo de conexão do cabeçalho.
+export function rotuloConexao(estado) {
+  return {
+    online: 'online',
+    reconectando: 'reconectando...',
+    offline: 'offline',
+  }[estado] || 'online';
+}

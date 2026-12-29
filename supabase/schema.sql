@@ -14,6 +14,9 @@
 -- (só no navegador), painel do responsável (liberar/desativar/corrigir setor
 -- sem SQL), responder + reação 👍, fixar aviso no topo (responsável), foto de
 -- perfil privada e editar/apagar a própria mensagem. Busca NÃO entra.
+-- Fases 1-4 (28/12/2026, rodar de novo, idempotente): mensagem apagada
+-- nunca fica fixada (trigger) e views de KPI chat_kpi_* (só responsável
+-- no SQL Editor, sem grant p/ a equipe).
 
 create extension if not exists pgcrypto;
 
@@ -308,6 +311,12 @@ returns trigger
 language plpgsql security definer set search_path = public
 as $$
 begin
+  -- Mensagem apagada NUNCA fica fixada (nem por update manual no app):
+  if new.apagado_em is not null then
+    new.fixado := false;
+    new.fixado_por := null;
+    new.fixado_em := null;
+  end if;
   if auth.uid() is null then return new; end if;
   new.autor_id := old.autor_id;
   new.sala_id := old.sala_id;
@@ -580,6 +589,80 @@ begin
     end if;
   end loop;
 end $$;
+
+
+-- ============================================================
+-- KPIs do chat (views chat_kpi_*): indicadores p/ o responsável conferir
+-- no SQL Editor. security_invoker: a view roda com as permissões de quem
+-- consulta (RLS das tabelas vale). Sem grant p/ authenticated/anon: a
+-- equipe NÃO consulta KPI pela API; só o responsável no SQL Editor
+-- (postgres) ou service_role. Só salas nos volumes: conversa privada não
+-- entra em indicador nenhum, nem agregada por pessoa.
+-- ============================================================
+
+-- Volume por sala, dia e faixa de horário (picos Balcão x Entregas).
+create or replace view public.chat_kpi_volume_sala_hora
+with (security_invoker = true) as
+select
+  m.sala_id,
+  (m.criado_em at time zone 'America/Sao_Paulo')::date as dia,
+  extract(hour from m.criado_em at time zone 'America/Sao_Paulo')::int as hora,
+  count(*) as total_mensagens,
+  count(distinct m.autor_id) as pessoas
+from public.chat_mensagens m
+where m.sala_id is not null and m.apagado_em is null
+group by m.sala_id, dia, hora;
+
+-- Taxa de leitura dos avisos fixados de sala: quantos ativos (fora o
+-- autor) já abriram a sala depois do aviso.
+create or replace view public.chat_kpi_leitura_avisos
+with (security_invoker = true) as
+select
+  m.id as mensagem_id,
+  m.sala_id,
+  m.criado_em,
+  m.fixado_em,
+  (select count(*) from public.chat_perfis p
+    where p.ativo and p.id <> m.autor_id) as total_equipe,
+  (select count(*) from public.chat_leituras l
+    join public.chat_perfis p on p.id = l.usuario_id and p.ativo
+    where l.sala_id = m.sala_id and l.usuario_id <> m.autor_id
+      and l.ultima_leitura_em >= m.criado_em) as leitores,
+  case
+    when (select count(*) from public.chat_perfis p
+            where p.ativo and p.id <> m.autor_id) = 0 then null
+    else round(100.0 * (select count(*) from public.chat_leituras l
+            join public.chat_perfis p on p.id = l.usuario_id and p.ativo
+            where l.sala_id = m.sala_id and l.usuario_id <> m.autor_id
+              and l.ultima_leitura_em >= m.criado_em)
+          / (select count(*) from public.chat_perfis p
+               where p.ativo and p.id <> m.autor_id), 1)
+  end as taxa_leitura_pct
+from public.chat_mensagens m
+where m.sala_id is not null and m.fixado and m.apagado_em is null;
+
+-- Consumo mensal de storage pelos anexos das mensagens (planejar limpeza
+-- antes do limite do plano gratuito). Foto de perfil não entra: o tamanho
+-- dela não fica em chat_mensagens.
+create or replace view public.chat_kpi_storage_mensal
+with (security_invoker = true) as
+select
+  date_trunc('month', m.criado_em at time zone 'America/Sao_Paulo')::date as mes,
+  count(*) as arquivos,
+  coalesce(sum(m.anexo_tamanho), 0) as bytes,
+  round(coalesce(sum(m.anexo_tamanho), 0) / 1048576.0, 2) as mb
+from public.chat_mensagens m
+where m.anexo_path is not null and m.apagado_em is null
+group by mes;
+
+revoke all on public.chat_kpi_volume_sala_hora from public, anon, authenticated;
+revoke all on public.chat_kpi_leitura_avisos from public, anon, authenticated;
+revoke all on public.chat_kpi_storage_mensal from public, anon, authenticated;
+
+-- Exemplos (SQL Editor, como responsável):
+--   select * from public.chat_kpi_volume_sala_hora order by dia desc, hora;
+--   select * from public.chat_kpi_leitura_avisos order by criado_em desc;
+--   select * from public.chat_kpi_storage_mensal order by mes desc;
 
 -- Conferência rápida (opcional): deve listar só objetos chat_ criados.
 -- select tablename from pg_tables where schemaname='public' and tablename like 'chat_%';

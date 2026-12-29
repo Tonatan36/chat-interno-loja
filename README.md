@@ -6,9 +6,13 @@ do responsável; o setor aparece no perfil, no online e nas mensagens), salas **
 mensagens em tempo real, **anexo de foto/PDF/arquivo**, **áudio gravado no navegador (🎤)**, quem está online, bolinha de não lidas, **aviso sonoro + notificação (🔔 liga/desliga)**, **painel do responsável** (liberar/desativar/corrigir setor sem Supabase), **responder citando + reação 👍**, **fixar aviso no topo (📌 responsável)**, **foto de perfil privada** e **editar/apagar a própria mensagem**, **“está digitando...”** (efêmero, sem gravar), **confirmar leitura ✓/✓✓** e **ligação só de áudio 1 a 1 (📞, sem vídeo)**. Busca de conversa ficou fora por decisão do Ewerton (28/12/2026). No celular a conversa ocupa a tela toda e salas/equipe/botões ficam no menu ☰ em gaveta (fecha ao escolher a conversa); no PC a barra lateral segue fixa. Abre no PC e no celular
 pelo navegador. Nada automático para cliente.
 
-**Estado:** preparado localmente, **não publicado** e sem Supabase conectado.
-Para ver a tela sem ativar nada: sirva a pasta (`python3 -m http.server`) e abra
-`http://localhost:8000/?demo=1` (dados fictícios, nada é salvo).
+**Estado:** publicado no GitHub Pages
+(https://tonatan36.github.io/chat-interno-loja/) e conectado ao Supabase
+existente do romaneio/CRM: `js/config.js` já está preenchido com a Project
+URL e a chave **publishable** (pública, protegida pelo RLS — nunca a
+service_role/secret). Para ver a tela sem conta: sirva a pasta
+(`python3 -m http.server`) e abra `http://localhost:8000/?demo=1`
+(dados fictícios, nada é salvo).
 
 ## Ativação (passo a passo)
 
@@ -43,8 +47,9 @@ Para ver a tela sem ativar nada: sirva a pasta (`python3 -m http.server`) e abra
 6. Project Settings → API: copie a **Project URL** e a chave
    **publishable/anon** (a pública). Nunca use a `service_role`/secret no site.
 
-### 2. Configurar o site
-Em `js/config.js`, preencha:
+### 2. Configurar o site (já feito neste repo)
+`js/config.js` já vem preenchido com a URL e a chave publishable do
+projeto em uso. Só troque se mudar de projeto Supabase:
 ```js
 export const SUPABASE_URL = 'https://SEU-PROJETO.supabase.co';
 export const SUPABASE_PUBLISHABLE_KEY = 'chave-publishable';
@@ -53,10 +58,12 @@ A chave publishable pode ficar no frontend: quem protege é o RLS.
 Sem perfil ativo, a pessoa fica na tela de aguardando liberação mesmo
 com senha certa, e o RLS barra mensagens, salas, leituras e anexos.
 
-### 3. Publicar (quando aprovar)
-- Vercel: importar a pasta como site estático (sem build), ou arrastar a pasta
-  no deploy manual. Não precisa variável de ambiente: a config é pública.
-- Criar atalho na área de trabalho dos 4 PCs e na tela inicial do celular.
+### 3. Publicar (já publicado)
+- GitHub Pages a partir da `main` de
+  https://github.com/Tonatan36/chat-interno-loja (site estático, sem build,
+  sem variável de ambiente: a config é pública).
+- Criar atalho na área de trabalho dos 4 PCs e na tela inicial do celular
+  (PWA instalável).
 
 ### 4. Testar de verdade
 1. Entrar com dois vendedores em dois PCs/celulares.
@@ -76,6 +83,10 @@ com senha certa, e o RLS barra mensagens, salas, leituras e anexos.
 
 ## Como funciona
 - `index.html` + `style.css` + `js/app.js`: tela nas cores amarelo/azul-marinho do mock.
+- `js/utils.js`: regras puras testáveis. `js/imagem.js`: compressão de foto
+  antes do upload. Realtime/áudio/ligação seguem em `js/app.js` de
+  propósito: compartilham o mesmo estado (sessão, mensagens, canais) e
+  separar sem teste real entre 2 contas arriscaria quebrar o que funciona.
 - Login: nome → e-mail interno `nome@chat.loja.local` no Supabase Auth.
 - Criar conta: `signUp` com esse e-mail + insert do próprio perfil pendente
   (`ativo=false`, `papel` = setor escolhido entre `vendedor`/`caixa`/`adm`/
@@ -188,9 +199,29 @@ ações são recusadas pelo banco e a tela avisa para rodar o SQL.
   antigo sem `MediaRecorder` (ex.: Safari muito velho) não grava — o site
   avisa na tela; ouvir funciona onde o player do navegador tocar webm/mp4.
 - Anexo: 1 arquivo por mensagem, até 10 MB, só os tipos listados acima
-  (sem vídeo, ZIP ou executável). Foto não é comprimida antes de enviar.
-- Histórico carrega as últimas 400 mensagens (suficiente para o uso da loja;
-  paginação fica para depois, se precisar).
+  (sem vídeo, ZIP ou executável). Foto JPG/PNG/WEBP é reduzida no aparelho
+  antes de enviar (lado maior até 1600 px, qualidade 0.8; GIF fica como
+  está). Dá para colar print com **Ctrl+V** no campo de texto.
+- Histórico carrega as últimas 100 mensagens **de cada conversa** (sala ou
+  privado) e o botão **↑ Carregar mensagens anteriores** busca páginas
+  mais antigas da conversa aberta. Badge de não lidas conta sobre o
+  carregado (teto visual 99+).
+- Tela: divisória Hoje/Ontem/data, mensagens seguidas da mesma pessoa
+  agrupadas, scroll inteligente (só rola sozinho perto do fim; senão botão
+  **↓ Novas mensagens**), selo de conexão real (online / reconectando /
+  offline) e foto de perfil renovada sozinha antes do link expirar.
+- Se o envio falhar (rede), o anexo escolhido e o áudio gravado **ficam**
+  para tentar de novo, sem procurar/gravar outra vez.
+- KPIs (só responsável, no SQL Editor): views `chat_kpi_volume_sala_hora`,
+  `chat_kpi_leitura_avisos` e `chat_kpi_storage_mensal` — sem grant para a
+  equipe e sem conversa privada nos números. Exemplos no fim do schema.
+- Ícones PWA: hoje o manifest aponta para os 3 PNGs com nome UUID na raiz
+  do repo (enviados pelo site do GitHub). Os arquivos com nome limpo
+  (`icons/icon-192.png`, `icons/icon-512.png`, `icons/icon-512-maskable.png`)
+  já estão prontos localmente, mas o conector do GitHub não sobe binário:
+  falta o responsável enviá-los pelo site do GitHub para a pasta `icons/`
+  e só então trocar as referências no manifest/index/sw (trocar antes
+  quebraria logo e ícone do app instalado).
 - Online é presença do navegador aberto; fechou a aba, sai da lista.
 - Recuperação de senha é manual pelo responsável no painel do Supabase
   (e-mail interno não recebe mensagem).

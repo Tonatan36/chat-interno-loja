@@ -1,0 +1,1 @@
+{"name":"chat-interno-loja","private":true,"scripts":{"test":"node --test tests/utils.test.js"},"type":"module"}
