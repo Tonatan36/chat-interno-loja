@@ -222,7 +222,7 @@ test('PWA: manifest, ícones, SW só da casca e botão instalar', async () => {
   const html = await readFile(new URL('../index.html', import.meta.url), 'utf8');
   assert.equal(manifest.display, 'standalone');
   assert.deepEqual(manifest.icons.map(i => i.sizes), ['192x192', '512x512', '512x512', 'any']);
-  assert.equal(manifest.icons[2].src, 'icons/icon-maskable-512.png');
+  assert.deepEqual(manifest.icons.map(i => i.src), ['f2e30d26-f081-4435-a977-0d5b37a580ae.png', 'b508e298-d612-4aa7-b433-33fc69c27b01.png', 'ffde9ae9-e227-4a19-95af-6cda81dbb1c4.png', 'icons/icon.svg']);
   assert.equal(manifest.icons[2].purpose, 'maskable');
   for (const icone of ['icon-192.png', 'icon-512.png', 'icon-maskable-512.png']) {
     assert.ok((await stat(new URL(`../icons/${icone}`, import.meta.url))).size > 500);
@@ -233,7 +233,7 @@ test('PWA: manifest, ícones, SW só da casca e botão instalar', async () => {
   assert.doesNotMatch(sw.replace(/^\/\/.*$/gm, ''), /supabase/i); // só comentário pode citar
   assert.match(html, /rel="manifest"/);
   assert.match(html, /apple-touch-icon/);
-  assert.equal((html.match(/icons\/icon-192\.png" alt="Logo Aço Forte"/g) || []).length, 3);
+  assert.equal((html.match(/f2e30d26-f081-4435-a977-0d5b37a580ae.png" alt="Logo Aço Forte"/g) || []).length, 3);
   assert.match(html, /id="instalarBtn"[^>]*hidden/);
   assert.match(html, /Adicionar à Tela de Início/);
   assert.match(app, /beforeinstallprompt/);

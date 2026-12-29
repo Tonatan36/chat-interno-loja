@@ -1,11 +1,11 @@
 // Service worker: cache SÓ da casca do app (HTML/CSS/JS/ícones/manifest).
 // NUNCA guarda mensagens, anexos, áudio, login ou resposta do Supabase:
 // qualquer pedido para outro domínio (supabase.co, CDN) vai direto à rede.
-const CACHE = 'chat-loja-casca-v2';
+const CACHE = 'chat-loja-casca-v3';
 const CASCA = ['./', 'index.html', 'style.css', 'js/app.js', 'js/utils.js',
   'js/config.js', 'manifest.webmanifest', 'icons/icon.svg',
 ];
-const OPCIONAIS = ['icons/icon-192.png']; // logo PNG: pode ainda não estar no repo
+const OPCIONAIS = ['f2e30d26-f081-4435-a977-0d5b37a580ae.png']; // logo PNG 192 na raiz do repo
 
 self.addEventListener('install', ev => {
   ev.waitUntil(caches.open(CACHE).then(async c => { await c.addAll(CASCA); await Promise.allSettled(OPCIONAIS.map(a => c.add(a))); }).then(() => self.skipWaiting()));
