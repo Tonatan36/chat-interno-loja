@@ -1,12 +1,12 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
-import { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY } from './config.js';
+import { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY } from './config.js?v=5';
 import { SALAS, emailDoNome, validarMensagem, contarNaoLidas, horaCurta,
   validarAnexo, formatarTamanho, caminhoAnexo, validarCadastro, perfilPendente, rotuloPapel,
   escolherMimeAudio, mimeBaseAudio, nomeArquivoAudio, ehAudio, formatarDuracao,
   mensagensDaConversa, contarNaoLidasPrivadas, destinoMensagem, PAPEIS,
   validarFotoPerfil, deveAvisar, tituloAviso, corpoAviso, resumoReacao,
   mensagemFixada, textoCitacao, podeEditarMensagem, ordenarPerfisPainel,
-  REACAO_EMOJI } from './utils.js';
+  REACAO_EMOJI } from './utils.js?v=5';
 
 const $ = id => document.getElementById(id);
 const demo = new URLSearchParams(location.search).has('demo');
@@ -848,14 +848,9 @@ $('sairBtn').addEventListener('click', async () => {
   location.reload();
 });
 
-if (demo) iniciarDemo();
-else if (!configurado) $('setupAviso').hidden = false;
-else {
-  const { data } = await supabase.auth.getSession();
-  if (data.session?.user) {
-    try { await entrarComSessao(data.session.user); } catch { /* fica no login */ }
-  }
-}
+// A sessão é restaurada no FIM do arquivo (iniciarSessao), depois de TODOS
+// os handlers registrados. Antes o await ficava aqui no meio: se a sessão/
+// leitura demorasse, Avisos/Minha foto/Painel ficavam sem clique.
 
 
 // --- Melhorias 28/12: aviso, painel, responder/reagir, fixar, foto, editar/apagar ---
@@ -1104,7 +1099,7 @@ $('painelView').addEventListener('click', ev => {
 // Service worker guarda SÓ a casca (HTML/CSS/JS/ícones); mensagem, anexo,
 // áudio e login nunca entram em cache (ver sw.js).
 if ('serviceWorker' in navigator && location.protocol === 'https:') {
-  navigator.serviceWorker.register('sw.js').catch(() => { /* sem SW, chat funciona igual */ });
+  navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => { /* sem SW, chat funciona igual */ });
 }
 let promptInstalar = null;
 window.addEventListener('beforeinstallprompt', ev => {
@@ -1126,3 +1121,14 @@ const ehIos = /iphone|ipad|ipod/i.test(navigator.userAgent);
 const jaInstalado = window.matchMedia?.('(display-mode: standalone)').matches
   || navigator.standalone === true;
 if (ehIos && !jaInstalado) $('instalarIos').hidden = false;
+
+// --- Início: só agora, com todos os botões já ligados ---
+async function iniciarSessao() {
+  if (demo) { iniciarDemo(); return; }
+  if (!configurado) { $('setupAviso').hidden = false; return; }
+  const { data } = await supabase.auth.getSession();
+  if (data.session?.user) {
+    try { await entrarComSessao(data.session.user); } catch { /* fica no login */ }
+  }
+}
+iniciarSessao();

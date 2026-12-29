@@ -1,9 +1,9 @@
 // Service worker: cache SÓ da casca do app (HTML/CSS/JS/ícones/manifest).
 // NUNCA guarda mensagens, anexos, áudio, login ou resposta do Supabase:
 // qualquer pedido para outro domínio (supabase.co, CDN) vai direto à rede.
-const CACHE = 'chat-loja-casca-v4';
-const CASCA = ['./', 'index.html', 'style.css', 'js/app.js', 'js/utils.js',
-  'js/config.js', 'manifest.webmanifest', 'icons/icon.svg',
+const CACHE = 'chat-loja-casca-v5';
+const CASCA = ['./', 'index.html', 'style.css?v=5', 'js/app.js?v=5',
+  'js/utils.js?v=5', 'js/config.js?v=5', 'manifest.webmanifest', 'icons/icon.svg',
 ];
 const OPCIONAIS = ['f2e30d26-f081-4435-a977-0d5b37a580ae.png']; // logo PNG 192 na raiz do repo
 
@@ -19,7 +19,7 @@ self.addEventListener('fetch', ev => {
   const url = new URL(ev.request.url);
   // Só GET do próprio site e só arquivo da casca. Resto: rede, sem cache.
   if (ev.request.method !== 'GET' || url.origin !== self.location.origin) return;
-  const caminho = url.pathname.replace(/.*\//, '');
+  const caminho = url.pathname.replace(/.*\//, '') + url.search;
   const ehCasca = [...CASCA, ...OPCIONAIS].some(a => a === caminho || url.pathname.endsWith('/' + a.replace('./', '')))
     || ev.request.mode === 'navigate';
   if (!ehCasca) return;

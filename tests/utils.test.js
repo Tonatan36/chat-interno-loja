@@ -241,7 +241,7 @@ test('PWA: manifest, ícones, SW só da casca e botão instalar', async () => {
   assert.match(html, /id="instalarBtn"[^>]*hidden/);
   assert.match(html, /Adicionar à Tela de Início/);
   assert.match(app, /beforeinstallprompt/);
-  assert.match(app, /serviceWorker\.register\('sw\.js'\)/);
+  assert.match(app, /serviceWorker\.register\('sw\.js'/);
 });
 
 test('melhorias: aviso só dos outros, fora da conversa ou aba escondida', async () => {
@@ -320,4 +320,25 @@ test('melhorias: RLS painel/fixar/reagir/editar e tela completa, sem busca', asy
   assert.match(app, /table: 'chat_reacoes'/);
   // Item 4 (busca) ficou fora por decisão do Ewerton.
   assert.doesNotMatch(html, /id="busca|Buscar conversa/);
+});
+
+test('bug Avisos/Minha foto: handlers antes da sessão e cache versionado', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const app = await readFile(new URL('../js/app.js', import.meta.url), 'utf8');
+  const html = await readFile(new URL('../index.html', import.meta.url), 'utf8');
+  const sw = await readFile(new URL('../sw.js', import.meta.url), 'utf8');
+  const inicioSessao = app.indexOf('iniciarSessao();');
+  for (const h of ["$('avisoBtn').addEventListener", "$('fotoBtn').addEventListener",
+    "$('meAvatar').addEventListener", "$('painelBtn').addEventListener"]) {
+    assert.ok(app.indexOf(h) > -1 && app.indexOf(h) < inicioSessao, `${h} depois da sessão`);
+  }
+  assert.doesNotMatch(app, /^if \(demo\) iniciarDemo\(\);/m);
+  // Tela nova nunca pode rodar com JS/CSS antigos do cache (foi o bug real).
+  assert.match(html, /js\/app\.js\?v=5/);
+  assert.match(html, /style\.css\?v=5/);
+  assert.match(app, /from '\.\/utils\.js\?v=5'/);
+  assert.match(app, /from '\.\/config\.js\?v=5'/);
+  assert.match(sw, /chat-loja-casca-v5/);
+  assert.match(sw, /js\/app\.js\?v=5/);
+  assert.match(app, /updateViaCache: 'none'/);
 });
