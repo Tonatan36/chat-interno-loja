@@ -217,9 +217,47 @@ ações são recusadas pelo banco e a tela avisa para rodar o SQL.
   exige Edge Function no Supabase + serviço de transcrição (chave/custo).
   Sem isso o chat não inventa texto; usar ▶ Ouvir.
 
+## Web Push — notificação com o app fechado (29/12/2026)
+Botão **📲 Ativar notificações neste aparelho** na lateral (menu ☰ no
+celular): cada aparelho se inscreve uma vez e passa a receber aviso mesmo
+com o chat fechado; tocar na notificação abre direto na conversa. Privado
+só avisa o destinatário; sala avisa a equipe ativa (menos quem mandou);
+menção `@nome`/`@setor` vem com 📣 no título. No iPhone só funciona com o
+chat **instalado na Tela de Início**. Sem custo por mensagem.
+
+Ativação (responsável, uma vez, nesta ordem):
+1. **SQL**: rodar o `supabase/schema.sql` atualizado inteiro no SQL Editor
+   (cria `chat_push_inscricoes` com RLS só do dono + `chat_push_registrar`).
+2. **Edge Function**: Supabase → Edge Functions → Deploy a new function →
+   nome `chat-push`, colar o conteúdo de
+   `supabase/functions/chat-push/index.ts` e publicar. Desligar
+   **Verify JWT** dessa função (quem chama é o webhook do banco,
+   protegido pelo header secreto do passo 4). Pelo CLI:
+   `supabase functions deploy chat-push --no-verify-jwt`.
+3. **Secrets** (Edge Functions → Secrets; nenhum valor vai p/ Git/chat):
+   - `VAPID_PUBLIC_KEY`: a mesma chave pública de `js/config.js`;
+   - `VAPID_PRIVATE_KEY`: a chave privada do par (entregue fora do repo;
+     quem tem ela consegue mandar push p/ os aparelhos inscritos);
+   - `VAPID_SUBJECT`: `mailto:` + seu e-mail, ou a URL do chat;
+   - `CHAT_PUSH_WEBHOOK_SECRET`: um texto longo inventado por você
+     (ex.: 40 letras/números aleatórios), guardado só aqui e no passo 4.
+4. **Webhook**: Database → Webhooks → Create: tabela `chat_mensagens`,
+   evento **Insert**, tipo HTTP Request **POST** para a URL da função
+   `chat-push` (botão de copiar URL na tela da função), header
+   `x-chat-push-secret` com o mesmo texto do passo 3.
+5. **Cada pessoa**: abrir o chat atualizado (Ctrl+F5 / fechar e reabrir),
+   tocar em **📲 Ativar notificações neste aparelho** e permitir. Teste:
+   fechar o chat e outra pessoa mandar mensagem na sala e no privado.
+
+Sem os passos 2–4 o botão até inscreve o aparelho, mas nada chega com o
+app fechado (o aviso com a aba aberta segue igual). Inscrição de aparelho
+que desinscreveu é apagada sozinha no próximo disparo (404/410). PC
+compartilhado: a notificação passa p/ quem entrou por último naquele
+navegador.
+
 ## Limites
 - Editar/apagar: só a própria mensagem (apagar é suave: vira “Mensagem apagada” e o anexo/áudio sai do bucket). Fixar/desfixar e painel: só o responsável, que não consegue se desativar/rebaixar pelo painel. Privado 1 a 1: só os dois leem/enviam/reagem (RLS), anexo/áudio privado idem; responder só cita mensagem da mesma conversa.
-- Aviso sonoro/notificação: só com a aba aberta (não é push com o app fechado); o navegador pode pedir permissão de notificação ao ligar o 🔔, e o som só destrava depois de um clique na página. Foto de perfil: JPG/PNG/WEBP/GIF até 5 MB, bucket privado com link assinado de 1 h.
+- Aviso sonoro: só com a aba aberta, e o som só destrava depois de um clique na página. Notificação com o app fechado é o Web Push acima (botão 📲, exige SQL + Edge Function + webhook ativados); o navegador pede permissão ao ativar. Foto de perfil: JPG/PNG/WEBP/GIF até 5 MB, bucket privado com link assinado de 1 h.
 - Áudio: 1 por mensagem, até 5 minutos/10 MB, transcrição só com Edge Function/serviço externo (não ativada). Navegador
   antigo sem `MediaRecorder` (ex.: Safari muito velho) não grava — o site
   avisa na tela; ouvir funciona onde o player do navegador tocar webm/mp4.

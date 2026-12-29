@@ -1,0 +1,5 @@
+# Só p/ quem publica pelo CLI (supabase functions deploy chat-push).
+# Pelo painel, desligue "Verify JWT" da função chat-push na mão:
+# quem chama é o Database Webhook, protegido pelo header secreto.
+[functions.chat-push]
+verify_jwt = false

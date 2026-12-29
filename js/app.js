@@ -1,5 +1,5 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
-import { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY } from './config.js?v=10';
+import { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, VAPID_PUBLIC_KEY } from './config.js?v=11';
 import { SALAS, emailDoNome, validarMensagem, contarNaoLidas, horaCurta,
   validarAnexo, formatarTamanho, caminhoAnexo, validarCadastro, perfilPendente, rotuloPapel,
   escolherMimeAudio, mimeBaseAudio, nomeArquivoAudio, ehAudio, formatarDuracao,
@@ -13,13 +13,14 @@ import { SALAS, emailDoNome, validarMensagem, contarNaoLidas, horaCurta,
   chaveConversa, mesclarMensagens, nomeArquivoColado, rotuloConexao,
   REACOES, STATUS_OPERACIONAL, proximoStatus, resumoReacaoEmoji, fuiMencionado,
   deveAvisarComMencao, filtrarRespostasRapidas, validarEnquete, resumoEnquete,
-  pendenciasDoDia, podePostarNaSala, confirmacaoResumo, slugNome } from './utils.js?v=10';
-import { comprimirImagem } from './imagem.js?v=10';
+  pendenciasDoDia, podePostarNaSala, confirmacaoResumo, slugNome,
+  chaveVapidBytes, inscricaoPushValida, conversaDoPush, conversaDoParametro } from './utils.js?v=11';
+import { comprimirImagem } from './imagem.js?v=11';
 
 const $ = id => document.getElementById(id);
 const demo = new URLSearchParams(location.search).has('demo');
 const configurado = Boolean(SUPABASE_URL && SUPABASE_PUBLISHABLE_KEY);
-const supabase = configurado ? createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY) : null;
+const supabase = configurado ? createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, VAPID_PUBLIC_KEY) : null;
 
 let eu = null;              // { id, nome, papel }
 let conversaAtual = { tipo: 'sala', id: 'geral' }; // ou { tipo:'privado', id: pessoaId }
@@ -101,6 +102,7 @@ function mostrarApp() {
   desenharMeFoto();
   $('painelBtn').hidden = eu.papel !== 'responsavel';
   atualizarBotaoAviso();
+  sincronizarPush();
   atualizarConexao(demo ? 'online' : estadoConexao);
   desenharSalas();
   desenharEquipe();
@@ -948,7 +950,11 @@ async function entrarComSessao(user) {
   assinarRealtime();
   assinarDigitando();
   assinarLigacoes();
-  await marcarConversaAtualLida();
+  const conversaPush = conversaDoParametro(location.search);
+  if (conversaPush?.tipo === 'sala') await trocarSala(conversaPush.id);
+  else if (conversaPush?.tipo === 'privado' && perfis.has(conversaPush.id)) {
+    await trocarPrivado(conversaPush.id);
+  } else await marcarConversaAtualLida();
 }
 
 function iniciarDemo() {
@@ -1388,6 +1394,111 @@ $('avisoBtn').addEventListener('click', async () => {
     }
   }
 });
+
+
+// --- Web Push: notificação com o app fechado ---
+// Cada aparelho se inscreve (PushManager) e a inscrição fica em
+// chat_push_inscricoes (RLS: só o dono). Quem dispara é a Edge Function
+// chat-push via webhook do banco; a chave privada VAPID nunca vem p/ cá.
+let pushInscrito = false;
+function pushSuportado() {
+  return 'serviceWorker' in navigator && 'PushManager' in window
+    && 'Notification' in window && location.protocol === 'https:';
+}
+function atualizarBotaoPush() {
+  const btn = $('pushBtn');
+  if (!btn) return;
+  if (demo || !pushSuportado()) {
+    btn.textContent = '📲 Notificação neste aparelho: não suportada aqui';
+    btn.disabled = true;
+    return;
+  }
+  btn.disabled = false;
+  btn.textContent = pushInscrito
+    ? '🔔 Notificações ligadas neste aparelho (toque p/ desligar)'
+    : '📲 Ativar notificações neste aparelho';
+  btn.setAttribute('aria-pressed', String(pushInscrito));
+}
+async function registrarInscricaoPush(sub) {
+  const json = sub?.toJSON ? sub.toJSON() : sub;
+  if (!inscricaoPushValida(json)) throw new Error('inscrição inválida');
+  const { error } = await supabase.rpc('chat_push_registrar', {
+    p_endpoint: json.endpoint, p_p256dh: json.keys.p256dh,
+    p_auth: json.keys.auth, p_user_agent: navigator.userAgent.slice(0, 300),
+  });
+  if (error) throw error;
+}
+// Se já tinha permissão, renova a inscrição sozinho ao entrar (endpoint
+// pode trocar; PC compartilhado passa p/ quem entrou por último).
+async function sincronizarPush() {
+  if (demo || !supabase || !eu || !pushSuportado()) { atualizarBotaoPush(); return; }
+  try {
+    const reg = await navigator.serviceWorker.ready;
+    let sub = await reg.pushManager.getSubscription();
+    if (!sub && Notification.permission === 'granted') {
+      const chave = chaveVapidBytes(VAPID_PUBLIC_KEY);
+      if (chave) sub = await reg.pushManager.subscribe(
+        { userVisibleOnly: true, applicationServerKey: chave });
+    }
+    if (sub) { await registrarInscricaoPush(sub); pushInscrito = true; }
+    else pushInscrito = false;
+  } catch { pushInscrito = false; }
+  atualizarBotaoPush();
+}
+$('pushBtn').addEventListener('click', async () => {
+  if (demo || !supabase || !eu) return;
+  if (!pushSuportado()) {
+    alert('Este navegador não suporta notificação com o app fechado. '
+      + 'No iPhone, instale o chat na Tela de Início primeiro.');
+    return;
+  }
+  const btn = $('pushBtn');
+  btn.disabled = true;
+  try {
+    const reg = await navigator.serviceWorker.ready;
+    const atual = await reg.pushManager.getSubscription();
+    if (pushInscrito && atual) {
+      await supabase.from('chat_push_inscricoes').delete()
+        .eq('endpoint', atual.endpoint);
+      await atual.unsubscribe();
+      pushInscrito = false;
+      atualizarBotaoPush();
+      return;
+    }
+    const permissao = await Notification.requestPermission();
+    if (permissao !== 'granted') {
+      alert('Notificação não permitida neste aparelho. Libere nas '
+        + 'configurações do navegador/celular e tente de novo.');
+      atualizarBotaoPush();
+      return;
+    }
+    const chave = chaveVapidBytes(VAPID_PUBLIC_KEY);
+    if (!chave) throw new Error('chave pública VAPID ausente');
+    const sub = atual || await reg.pushManager.subscribe(
+      { userVisibleOnly: true, applicationServerKey: chave });
+    await registrarInscricaoPush(sub);
+    pushInscrito = true;
+    avisoLigado = true;
+    localStorage.setItem('chat-avisos', '1');
+    atualizarBotaoPush(); atualizarBotaoAviso();
+    alert('Pronto! Este aparelho vai receber notificação mesmo com o chat fechado.');
+  } catch (e) {
+    console.error(e);
+    alert('Não deu para ativar aqui. Confira se o SQL novo já rodou no '
+      + 'Supabase e tente de novo.');
+    atualizarBotaoPush();
+  } finally { btn.disabled = false; atualizarBotaoPush(); }
+});
+// Toque na notificação com o chat já aberto: o SW manda a conversa.
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.addEventListener('message', ev => {
+    if (ev.data?.tipo !== 'abrir-conversa' || !eu) return;
+    const conversa = conversaDoPush(ev.data.conversa);
+    if (!conversa) return;
+    if (conversa.tipo === 'sala') trocarSala(conversa.id);
+    else if (perfis.has(conversa.id)) trocarPrivado(conversa.id);
+  });
+}
 
 function mostrarRespostaBar(texto) {
   $('respostaInfo').textContent = texto;

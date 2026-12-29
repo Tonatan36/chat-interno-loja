@@ -588,3 +588,54 @@ export function confirmacaoResumo(confirmacoes, mensagemId, meuId) {
   return { total: lista.length, euConfirmei: lista.some(c=>c.usuario_id===meuId),
     ids: lista.map(c=>c.usuario_id) };
 }
+
+// --- Web Push (notificação com app fechado) ---
+// Converte a chave pública VAPID (base64url) p/ o formato do PushManager.
+export function chaveVapidBytes(base64url) {
+  const limpo = String(base64url || '').trim();
+  if (!/^[A-Za-z0-9_-]+$/.test(limpo)) return null;
+  const b64 = (limpo + '='.repeat((4 - limpo.length % 4) % 4))
+    .replace(/-/g, '+').replace(/_/g, '/');
+  try {
+    const bin = atob(b64);
+    return Uint8Array.from(bin, c => c.charCodeAt(0));
+  } catch { return null; }
+}
+export function inscricaoPushValida(sub) {
+  const endpoint = sub?.endpoint || '';
+  const p256dh = sub?.keys?.p256dh || '';
+  const auth = sub?.keys?.auth || '';
+  return /^https:\/\//.test(endpoint) && endpoint.length <= 2048
+    && p256dh.length >= 10 && p256dh.length <= 200
+    && auth.length >= 10 && auth.length <= 200;
+}
+// Quem recebe push desta mensagem: privado SÓ o destinatário (nunca vaza
+// p/ sala/terceiro); sala = equipe ativa menos o autor. Menção não amplia
+// a lista, só muda o título de quem foi mencionado (Edge Function).
+export function destinatariosPush(m, perfisAtivos) {
+  if (!m || m.apagado_em) return [];
+  const ativos = (perfisAtivos || []).filter(p => p && p.ativo !== false);
+  if (m.sala_id == null) {
+    return ativos.filter(p => p.id === m.destinatario_id).map(p => p.id);
+  }
+  return ativos.filter(p => p.id !== m.autor_id).map(p => p.id);
+}
+// Conversa que a notificação abre ao tocar (validada: sala conhecida ou
+// uuid de pessoa; qualquer outra coisa volta null e abre a Geral).
+export function conversaDoPush(dados) {
+  const tipo = dados?.tipo; const id = String(dados?.id || '');
+  if (tipo === 'sala' && SALAS.some(s => s.id === id)) return { tipo, id };
+  if (tipo === 'privado' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) {
+    return { tipo, id };
+  }
+  return null;
+}
+export function conversaDoParametro(busca) {
+  const bruto = new URLSearchParams(String(busca || '')).get('conversa') || '';
+  const [tipo, id] = bruto.split(':');
+  return conversaDoPush({ tipo, id });
+}
+export function urlDaConversa(conversa) {
+  const c = conversaDoPush(conversa);
+  return c ? `./?conversa=${c.tipo}:${c.id}` : './';
+}

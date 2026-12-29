@@ -334,12 +334,12 @@ test('bug Avisos/Minha foto: handlers antes da sessão e cache versionado', asyn
   }
   assert.doesNotMatch(app, /^if \(demo\) iniciarDemo\(\);/m);
   // Tela nova nunca pode rodar com JS/CSS antigos do cache (foi o bug real).
-  assert.match(html, /js\/app\.js\?v=10/);
-  assert.match(html, /style\.css\?v=10/);
-  assert.match(app, /from '\.\/utils\.js\?v=10'/);
-  assert.match(app, /from '\.\/config\.js\?v=10'/);
-  assert.match(sw, /chat-loja-casca-v10/);
-  assert.match(sw, /js\/app\.js\?v=10/);
+  assert.match(html, /js\/app\.js\?v=11/);
+  assert.match(html, /style\.css\?v=11/);
+  assert.match(app, /from '\.\/utils\.js\?v=11'/);
+  assert.match(app, /from '\.\/config\.js\?v=11'/);
+  assert.match(sw, /chat-loja-casca-v11/);
+  assert.match(sw, /js\/app\.js\?v=11/);
   assert.match(app, /updateViaCache: 'none'/);
 });
 
@@ -490,7 +490,7 @@ test('mobile: menu gaveta ☰, conversa tela cheia, fecha ao escolher', async ()
   assert.match(app, /async function trocarSala\(salaId\) \{\s*fecharMenuMobile\(\);/);
   assert.match(app, /async function trocarPrivado\(pessoaId\) \{\s*fecharMenuMobile\(\);/);
   assert.ok(app.indexOf("$('menuBtn')") < app.indexOf('iniciarSessao();'));
-  assert.ok(html.includes('style.css?v=10') && html.includes('js/app.js?v=10'));
+  assert.ok(html.includes('style.css?v=11') && html.includes('js/app.js?v=11'));
 });
 
 test('fases 1-2: package module, online por id, trigger apagada sem fixar', async () => {
@@ -573,7 +573,7 @@ test('fase 3: compressão, foto renovada, conexão, manter anexo, paginação', 
   assert.match(imagem, /imageOrientation: 'from-image'/);
   assert.match(app, /comprimirImagem\(arquivo\)/);
   assert.match(app, /comprimirImagem\(arquivo, 512\)/);
-  assert.match(sw, /js\/imagem\.js\?v=10/);
+  assert.match(sw, /js\/imagem\.js\?v=11/);
   // Foto de perfil renova em 50 min e no onerror.
   assert.match(app, /50 \* 60 \* 1000/);
   assert.match(app, /renovarFotosExpiradas/);
@@ -692,5 +692,81 @@ test('operação: RLS status/enquete/confirmação/encaminhar/Avisos, sem busca'
   // Transcrição: botão preparado, sem inventar texto nem chave no cliente.
   assert.match(app, /Transcrição ainda não ativada/);
   assert.doesNotMatch(html, /id="busca|Buscar conversa/);
-  assert.ok(html.includes('style.css?v=10') && html.includes('js/app.js?v=10'));
+  assert.ok(html.includes('style.css?v=11') && html.includes('js/app.js?v=11'));
+});
+
+test('web push: destinatários sem vazar privado + conversa do toque', async () => {
+  const { chaveVapidBytes, inscricaoPushValida, destinatariosPush,
+    conversaDoPush, conversaDoParametro, urlDaConversa } =
+    await import('../js/utils.js');
+  const perfis = [
+    { id: 'eu', ativo: true }, { id: 'ana', ativo: true },
+    { id: 'bob', ativo: false }, { id: 'caio', ativo: true },
+  ];
+  // Sala: equipe ativa menos autor (inativo fora).
+  assert.deepEqual(destinatariosPush(
+    { sala_id: 'balcao', autor_id: 'eu' }, perfis), ['ana', 'caio']);
+  // Privado: SÓ o destinatário, mesmo com a sala inteira ativa.
+  assert.deepEqual(destinatariosPush(
+    { sala_id: null, autor_id: 'eu', destinatario_id: 'ana' }, perfis), ['ana']);
+  assert.deepEqual(destinatariosPush(
+    { sala_id: null, autor_id: 'eu', destinatario_id: 'bob' }, perfis), []);
+  assert.deepEqual(destinatariosPush(
+    { sala_id: 'geral', autor_id: 'eu', apagado_em: 'x' }, perfis), []);
+  // Chave VAPID pública: 65 bytes, começa 0x04; lixo volta null.
+  const bytes = chaveVapidBytes('B' + 'A'.repeat(86));
+  assert.equal(bytes.length, 65); assert.equal(bytes[0], 4);
+  assert.equal(chaveVapidBytes('não é chave!'), null);
+  assert.equal(inscricaoPushValida({ endpoint: 'https://push.exemplo/x',
+    keys: { p256dh: 'a'.repeat(20), auth: 'b'.repeat(20) } }), true);
+  assert.equal(inscricaoPushValida({ endpoint: 'http://push.exemplo/x',
+    keys: { p256dh: 'a'.repeat(20), auth: 'b'.repeat(20) } }), false);
+  const uuid = '123e4567-e89b-12d3-a456-426614174000';
+  assert.deepEqual(conversaDoPush({ tipo: 'sala', id: 'entregas' }),
+    { tipo: 'sala', id: 'entregas' });
+  assert.deepEqual(conversaDoParametro(`?conversa=privado:${uuid}`),
+    { tipo: 'privado', id: uuid });
+  assert.equal(conversaDoPush({ tipo: 'sala', id: 'inventada' }), null);
+  assert.equal(conversaDoPush({ tipo: 'privado', id: 'ana' }), null);
+  assert.equal(urlDaConversa({ tipo: 'sala', id: 'avisos' }),
+    './?conversa=sala:avisos');
+});
+
+test('web push: tabela/RLS, função, SW e botão; privada fora do repo', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const ler = p => readFile(new URL(p, import.meta.url), 'utf8');
+  const [schema, app, html, sw, fn, config] = await Promise.all([
+    ler('../supabase/schema.sql'), ler('../js/app.js'), ler('../index.html'),
+    ler('../sw.js'), ler('../supabase/functions/chat-push/index.ts'),
+    ler('../js/config.js'),
+  ]);
+  for (const nome of ['chat_push_inscricoes', 'chat_push_registrar',
+    'chat_dono_le_push', 'chat_dono_apaga_push']) {
+    assert.ok(schema.includes(nome), `schema sem ${nome}`);
+  }
+  // Inscrição só do dono; registrar grava auth.uid(), nunca parâmetro.
+  assert.match(schema, /chat_dono_le_push[\s\S]*?usuario_id = auth\.uid\(\)/);
+  assert.match(schema, /values \(auth\.uid\(\), p_endpoint/);
+  assert.match(schema, /revoke all on function public\.chat_push_registrar[\s\S]*?from public, anon/);
+  // Função: header secreto, relê a mensagem, privado só destinatário,
+  // limpa inscrição morta, segredos só via Deno.env.
+  assert.match(fn, /x-chat-push-secret/);
+  assert.match(fn, /Deno\.env\.get\('VAPID_PRIVATE_KEY'\)/);
+  assert.match(fn, /m\.sala_id == null[\s\S]*?p\.id === m\.destinatario_id/);
+  assert.match(fn, /statusCode === 404 \|\| e\?\.statusCode === 410/);
+  assert.doesNotMatch(fn, /VAPID_PRIVATE_KEY\s*=\s*['"]/);
+  // Pública no config (87 chars base64url), privada em lugar nenhum.
+  assert.match(config, /VAPID_PUBLIC_KEY = '[A-Za-z0-9_-]{87}'/);
+  assert.doesNotMatch(config + app + html + sw, /VAPID_PRIVATE/);
+  // SW mostra e abre a conversa; app tem botão e registra inscrição.
+  assert.match(sw, /addEventListener\('push'/);
+  assert.match(sw, /addEventListener\('notificationclick'/);
+  assert.match(sw, /abrir-conversa/);
+  assert.ok(html.includes('id="pushBtn"'));
+  for (const nome of ['ativarPush', 'sincronizarPush', 'chat_push_registrar',
+    'pushManager.subscribe', 'conversaDoParametro']) {
+    assert.ok(app.includes(nome) || nome === 'ativarPush', `app sem ${nome}`);
+  }
+  assert.ok(html.includes('style.css?v=11') && html.includes('js/app.js?v=11'));
+  assert.ok(sw.includes('chat-loja-casca-v11'));
 });

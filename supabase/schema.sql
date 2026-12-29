@@ -19,6 +19,10 @@
 -- no SQL Editor, sem grant p/ a equipe).
 -- Operação da loja (28/12/2026, rodar de novo): status pendente/andamento/
 -- resolvido, reações 👀✅⚠️, encaminhar sem vazar privado, enquetes,
+-- Web Push (29/12/2026, rodar de novo): tabela chat_push_inscricoes
+-- (RLS só o dono) + chat_push_registrar(). O disparo é a Edge Function
+-- supabase/functions/chat-push via Database Webhook em chat_mensagens
+-- INSERT; chave privada VAPID só como secret da função (ver README).
 -- Avisos só responsável/ADM (configurável em chat_salas.somente_adm,
 -- padrão ligado p/ Avisos) e "Li e entendi" em fixados. Sem busca.
 
@@ -184,6 +188,25 @@ create table if not exists public.chat_confirmacoes (
   primary key (mensagem_id, usuario_id)
 );
 
+
+-- Web Push: inscrição de cada aparelho (endpoint + chaves do navegador).
+-- RLS: só o dono lê/apaga a sua; registrar é pela função abaixo (PC
+-- compartilhado: o aparelho passa p/ quem entrou por último, sem a
+-- pessoa nova enxergar a inscrição de quem usou antes).
+create table if not exists public.chat_push_inscricoes (
+  id uuid primary key default gen_random_uuid(),
+  usuario_id uuid not null references public.chat_perfis(id) on delete cascade,
+  endpoint text not null unique
+    check (endpoint like 'https://%' and char_length(endpoint) <= 2048),
+  p256dh text not null check (char_length(p256dh) between 10 and 200),
+  auth text not null check (char_length(auth) between 10 and 200),
+  user_agent text,
+  criado_em timestamptz not null default now(),
+  atualizado_em timestamptz not null default now()
+);
+create index if not exists chat_push_inscricoes_usuario_idx
+  on public.chat_push_inscricoes (usuario_id);
+
 insert into public.chat_salas (id, nome, descricao, ordem, somente_adm) values
   ('geral',   'Geral',    'Avisos rápidos de toda a loja', 1, false),
   ('balcao',  'Balcão',   'Atendimento e pedidos do balcão', 2, false),
@@ -281,6 +304,37 @@ as $$
 $$;
 revoke all on function public.chat_pode_postar_sala(text) from public, anon;
 grant execute on function public.chat_pode_postar_sala(text) to authenticated;
+
+
+-- Registrar a inscrição push do MEU aparelho. security definer só p/
+-- transferir o endpoint no PC compartilhado (apaga a linha anterior do
+-- mesmo aparelho); o dono gravado é sempre auth.uid(), nunca parâmetro.
+create or replace function public.chat_push_registrar(
+  p_endpoint text, p_p256dh text, p_auth text, p_user_agent text default null)
+returns void
+language plpgsql security definer set search_path = public
+as $$
+begin
+  if not public.chat_eh_equipe() then
+    raise exception 'só equipe ativa registra notificação';
+  end if;
+  if p_endpoint is null or p_endpoint not like 'https://%'
+     or char_length(p_endpoint) > 2048
+     or char_length(coalesce(p_p256dh,'')) not between 10 and 200
+     or char_length(coalesce(p_auth,'')) not between 10 and 200 then
+    raise exception 'inscrição de notificação inválida';
+  end if;
+  delete from public.chat_push_inscricoes where endpoint = p_endpoint;
+  insert into public.chat_push_inscricoes
+    (usuario_id, endpoint, p256dh, auth, user_agent)
+  values (auth.uid(), p_endpoint, p_p256dh, p_auth,
+          left(coalesce(p_user_agent,''), 300));
+end;
+$$;
+revoke all on function public.chat_push_registrar(text,text,text,text)
+  from public, anon;
+grant execute on function public.chat_push_registrar(text,text,text,text)
+  to authenticated;
 
 -- Encaminhar sem vazar: só encaminha mensagem que EU posso ver, e o anexo
 -- encaminhado tem que ser o MESMO da origem (não dá p/ apontar p/ arquivo
@@ -449,6 +503,7 @@ alter table public.chat_leituras_privadas enable row level security;
 alter table public.chat_reacoes  enable row level security;
 alter table public.chat_enquete_votos enable row level security;
 alter table public.chat_confirmacoes enable row level security;
+alter table public.chat_push_inscricoes enable row level security;
 
 -- Sem policies para anon. Só remove/recria policies com prefixo chat_,
 -- nunca policies de outros sistemas que dividem o projeto.
@@ -654,6 +709,19 @@ create policy "chat_dono_atualiza_leituras_privadas" on public.chat_leituras_pri
   for update to authenticated
   using (usuario_id = auth.uid() and public.chat_eh_equipe())
   with check (usuario_id = auth.uid() and public.chat_eh_equipe());
+
+
+-- Web Push: inscrição é só do dono (ler/apagar). Insert/update direto não
+-- tem policy: só pela chat_push_registrar(). A Edge Function lê com
+-- service_role (fora do RLS) p/ disparar; equipe não lista aparelho alheio.
+drop policy if exists "chat_dono_le_push" on public.chat_push_inscricoes;
+drop policy if exists "chat_dono_apaga_push" on public.chat_push_inscricoes;
+create policy "chat_dono_le_push" on public.chat_push_inscricoes
+  for select to authenticated
+  using (usuario_id = auth.uid() and public.chat_eh_equipe());
+create policy "chat_dono_apaga_push" on public.chat_push_inscricoes
+  for delete to authenticated
+  using (usuario_id = auth.uid() and public.chat_eh_equipe());
 
 -- ============================================================
 -- ANEXOS: bucket PRIVADO chat-anexos (foto/PDF/arquivo/áudio até 10 MB).
