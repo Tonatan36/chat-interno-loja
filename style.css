@@ -128,3 +128,27 @@ button,input{font:inherit}.primary{background:#fece2e;color:#2b2d56;border:0;bor
 .ligacao-btn.mudo{background:#eef2f8;color:#2b2d56;border:1px solid #d7deeb}
 .ligacao-btn.mudo[aria-pressed="true"]{background:#2b2d56;color:#fff}
 .ligacao-aviso{font-size:13px}
+
+/* Mobile: conversa tela cheia, menu em gaveta recolhível ☰ */
+.menu-btn,.menu-fechar,.menu-overlay{display:none}
+.chat-titulo{flex:1;min-width:0}
+@media(max-width:760px){
+  .app{grid-template-columns:1fr;height:100dvh;min-height:100dvh;overflow:hidden}
+  .chat{height:100dvh;min-height:0}
+  .mensagens{min-height:0}
+  .menu-btn{display:grid;place-items:center;flex:0 0 auto;width:44px;height:44px;border:1px solid #d7deeb;background:#2b2d56;color:#fff;border-radius:12px;font-size:22px;cursor:pointer}
+  .chat header{gap:10px}
+  .pill{display:none}
+  .sidebar{position:fixed;inset:0 auto 0 0;z-index:70;width:min(86vw,330px);height:100dvh;overflow-y:auto;padding:20px;transform:translateX(-105%);transition:transform .25s ease;box-shadow:0 0 40px #0008}
+  .sidebar.aberta{transform:translateX(0)}
+  .sidebar h2{display:block}
+  .sidebar .online{display:grid}
+  .sidebar .me{display:flex}
+  #salas{grid-template-columns:1fr}
+  .sala{padding:14px;font-size:16px;justify-content:space-between}
+  #equipe{display:grid;overflow:visible}
+  .pessoa{white-space:normal;padding:12px 14px;font-size:15px}
+  .menu-fechar{display:grid;place-items:center;position:absolute;top:14px;right:14px;width:40px;height:40px;border:1px solid #ffffff55;background:transparent;color:#fff;border-radius:12px;font-size:18px;cursor:pointer}
+  .menu-overlay{display:block;position:fixed;inset:0;z-index:65;background:#1d1f42aa}
+  .menu-overlay[hidden]{display:none}
+}

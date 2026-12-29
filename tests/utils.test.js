@@ -334,12 +334,12 @@ test('bug Avisos/Minha foto: handlers antes da sessão e cache versionado', asyn
   }
   assert.doesNotMatch(app, /^if \(demo\) iniciarDemo\(\);/m);
   // Tela nova nunca pode rodar com JS/CSS antigos do cache (foi o bug real).
-  assert.match(html, /js\/app\.js\?v=7/);
-  assert.match(html, /style\.css\?v=7/);
-  assert.match(app, /from '\.\/utils\.js\?v=7'/);
-  assert.match(app, /from '\.\/config\.js\?v=7'/);
-  assert.match(sw, /chat-loja-casca-v7/);
-  assert.match(sw, /js\/app\.js\?v=7/);
+  assert.match(html, /js\/app\.js\?v=8/);
+  assert.match(html, /style\.css\?v=8/);
+  assert.match(app, /from '\.\/utils\.js\?v=8'/);
+  assert.match(app, /from '\.\/config\.js\?v=8'/);
+  assert.match(sw, /chat-loja-casca-v8/);
+  assert.match(sw, /js\/app\.js\?v=8/);
   assert.match(app, /updateViaCache: 'none'/);
 });
 
@@ -469,4 +469,26 @@ test('ligação: canal privado no SQL, botão e WebRTC sem vídeo no app', async
   assert.match(app, /getAudioTracks/);
   // Handlers da ligação antes da restauração da sessão (bug do cache/clique).
   assert.ok(app.indexOf("$('ligarBtn').addEventListener") < app.indexOf('iniciarSessao();'));
+});
+
+test('mobile: menu gaveta ☰, conversa tela cheia, fecha ao escolher', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const html = await readFile(new URL('../index.html', import.meta.url), 'utf8');
+  const css = await readFile(new URL('../style.css', import.meta.url), 'utf8');
+  const app = await readFile(new URL('../js/app.js', import.meta.url), 'utf8');
+  for (const id of ['menuBtn', 'menuFechar', 'menuOverlay', 'sidebar']) {
+    assert.ok(html.includes(`id="${id}"`), `html sem ${id}`);
+  }
+  assert.match(html, /☰/);
+  assert.match(css, /@media\(max-width:760px\)[\s\S]*\.sidebar\{position:fixed[\s\S]*transform:translateX\(-105%\)/);
+  assert.match(css, /\.sidebar\.aberta\{transform:translateX\(0\)\}/);
+  assert.match(css, /\.chat\{height:100dvh/);
+  // Desktop igual: botão/menu escondidos fora do mobile.
+  assert.match(css, /\.menu-btn,\.menu-fechar,\.menu-overlay\{display:none\}/);
+  assert.match(app, /function abrirMenuMobile/);
+  assert.match(app, /function fecharMenuMobile/);
+  assert.match(app, /async function trocarSala\(salaId\) \{\s*fecharMenuMobile\(\);/);
+  assert.match(app, /async function trocarPrivado\(pessoaId\) \{\s*fecharMenuMobile\(\);/);
+  assert.ok(app.indexOf("$('menuBtn')") < app.indexOf('iniciarSessao();'));
+  assert.ok(html.includes('style.css?v=8') && html.includes('js/app.js?v=8'));
 });

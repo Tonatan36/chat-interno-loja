@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Chat Interno da Loja</title>
-<link rel="stylesheet" href="style.css?v=7">
+<link rel="stylesheet" href="style.css?v=8">
 <link rel="manifest" href="manifest.webmanifest">
 <meta name="theme-color" content="#2b2d56">
 <link rel="icon" href="f2e30d26-f081-4435-a977-0d5b37a580ae.png">
@@ -55,7 +55,9 @@
 </section>
 
 <main id="appView" class="app" hidden>
-  <aside class="sidebar">
+  <div id="menuOverlay" class="menu-overlay" hidden></div>
+  <aside id="sidebar" class="sidebar" aria-label="Menu de conversas">
+    <button id="menuFechar" class="menu-fechar" type="button" aria-label="Fechar menu">✕</button>
     <div class="brand light"><span class="logo"><img src="f2e30d26-f081-4435-a977-0d5b37a580ae.png" alt="Logo Aço Forte" onerror="this.remove()"><span aria-hidden="true">AF</span></span><div><strong>Chat Interno</strong><small>da Loja</small></div></div>
     <div class="me"><button id="meAvatar" class="avatar avatar-btn" type="button" title="Trocar minha foto de perfil" aria-label="Trocar minha foto de perfil">E</button><input id="fotoInput" type="file" hidden accept="image/jpeg,image/png,image/webp,image/gif"><div><strong id="meNome">—</strong><small><span id="meSetor">Equipe</span> · <i class="dot"></i> online agora</small></div></div>
     <h2>SALAS</h2>
@@ -74,7 +76,8 @@
 
   <section class="chat">
     <header>
-      <div><h1 id="salaTitulo"># Sala Geral</h1><p id="salaSub">mensagens salvas na nuvem</p></div>
+      <button id="menuBtn" class="menu-btn" type="button" aria-label="Abrir menu de conversas" aria-expanded="false" aria-controls="sidebar">☰</button>
+      <div class="chat-titulo"><h1 id="salaTitulo"># Sala Geral</h1><p id="salaSub">mensagens salvas na nuvem</p></div>
       <span class="header-acoes"><button id="ligarBtn" class="ligar-btn" type="button" hidden title="Ligar (só áudio) para esta pessoa" aria-label="Ligar, só áudio">📞 Ligar</button><span class="pill"><i class="dot"></i> online</span></span>
     </header>
     <div id="fixadoBar" class="fixado-bar" hidden></div>
@@ -131,6 +134,6 @@
     <div id="painelLista" class="painel-lista"></div>
   </div>
 </section>
-<script type="module" src="js/app.js?v=7"></script>
+<script type="module" src="js/app.js?v=8"></script>
 </body>
 </html>

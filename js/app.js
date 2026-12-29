@@ -1,5 +1,5 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
-import { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY } from './config.js?v=7';
+import { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY } from './config.js?v=8';
 import { SALAS, emailDoNome, validarMensagem, contarNaoLidas, horaCurta,
   validarAnexo, formatarTamanho, caminhoAnexo, validarCadastro, perfilPendente, rotuloPapel,
   escolherMimeAudio, mimeBaseAudio, nomeArquivoAudio, ehAudio, formatarDuracao,
@@ -8,7 +8,7 @@ import { SALAS, emailDoNome, validarMensagem, contarNaoLidas, horaCurta,
   mensagemFixada, textoCitacao, podeEditarMensagem, ordenarPerfisPainel,
   REACAO_EMOJI, topicoDigitando, payloadDigitandoValido, textoDigitando,
   confirmacaoLeitura, topicoLigacao, payloadLigacaoValido,
-  LIGACAO_ICE_SERVERS, LIGACAO_TIMEOUT_MS, rotuloEstadoLigacao } from './utils.js?v=7';
+  LIGACAO_ICE_SERVERS, LIGACAO_TIMEOUT_MS, rotuloEstadoLigacao } from './utils.js?v=8';
 
 const $ = id => document.getElementById(id);
 const demo = new URLSearchParams(location.search).has('demo');
@@ -419,6 +419,7 @@ async function marcarConversaAtualLida() {
 }
 
 async function trocarSala(salaId) {
+  fecharMenuMobile();
   cancelarRespostaEdicao();
   enviarDigitando(false);
   conversaAtual = { tipo: 'sala', id: salaId };
@@ -430,6 +431,7 @@ async function trocarSala(salaId) {
 }
 
 async function trocarPrivado(pessoaId) {
+  fecharMenuMobile();
   cancelarRespostaEdicao();
   enviarDigitando(false);
   conversaAtual = { tipo: 'privado', id: pessoaId };
@@ -666,6 +668,22 @@ function trocarModoAuth(modo) {
   $('loginSenha').autocomplete = criar ? 'new-password' : 'current-password';
   $('loginErro').textContent = '';
 }
+// Menu mobile em gaveta: ☰ abre, ✕/fundo/escolher conversa fecha.
+function abrirMenuMobile() {
+  $('sidebar')?.classList.add('aberta');
+  $('menuOverlay').hidden = false;
+  $('menuBtn')?.setAttribute('aria-expanded', 'true');
+}
+function fecharMenuMobile() {
+  $('sidebar')?.classList.remove('aberta');
+  const overlay = $('menuOverlay'); if (overlay) overlay.hidden = true;
+  $('menuBtn')?.setAttribute('aria-expanded', 'false');
+}
+$('menuBtn')?.addEventListener('click', abrirMenuMobile);
+$('menuFechar')?.addEventListener('click', fecharMenuMobile);
+$('menuOverlay')?.addEventListener('click', fecharMenuMobile);
+document.addEventListener('keydown', ev => { if (ev.key === 'Escape') fecharMenuMobile(); });
+
 $('abaEntrar').addEventListener('click', () => trocarModoAuth('entrar'));
 $('abaCriar').addEventListener('click', () => trocarModoAuth('criar'));
 
