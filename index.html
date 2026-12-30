@@ -39,6 +39,7 @@ try{var t=localStorage.getItem('chat-tema');if(t!=='claro'&&t!=='escuro')t=match
     </label>
     <label>Senha<input id="loginSenha" type="password" autocomplete="current-password" required></label>
     <button id="loginBtn" class="primary" type="submit">Entrar</button>
+    <button id="temaBtnLogin" class="secondary" type="button" aria-pressed="false">🌙 Modo escuro</button>
     <p id="loginErro" class="erro" role="alert"></p>
     <p id="setupAviso" class="aviso" hidden>Configuração do Supabase ainda não preenchida. Veja o README. Para ver a tela, abra com <code>?demo=1</code>.</p>
   </form>
@@ -64,13 +65,13 @@ try{var t=localStorage.getItem('chat-tema');if(t!=='claro'&&t!=='escuro')t=match
     <button id="menuFechar" class="menu-fechar" type="button" aria-label="Fechar menu">✕</button>
     <div class="brand light"><span class="logo"><img src="f2e30d26-f081-4435-a977-0d5b37a580ae.png" alt="Logo Aço Forte" onerror="this.remove()"><span aria-hidden="true">AF</span></span><div><strong>Chat Interno</strong><small>da Loja</small></div></div>
     <div class="me"><button id="meAvatar" class="avatar avatar-btn" type="button" title="Trocar minha foto de perfil" aria-label="Trocar minha foto de perfil">E</button><input id="fotoInput" type="file" hidden accept="image/jpeg,image/png,image/webp,image/gif"><div><strong id="meNome">—</strong><small><span id="meSetor">Equipe</span> · <i class="dot"></i> online agora</small></div></div>
+    <button id="temaBtn" class="ghost" type="button" aria-pressed="false">🌙 Modo escuro</button>
     <h2>SALAS</h2>
     <nav id="salas"></nav>
     <h2>EQUIPE — PRIVADO 🔒</h2>
     <nav id="equipe" aria-label="Equipe ativa, conversa privada"></nav>
     <h2>ONLINE (<span id="onlineCount">0</span>)</h2>
     <ul id="onlineList" class="online"></ul>
-    <button id="temaBtn" class="ghost" type="button" aria-pressed="false">🌙 Modo escuro</button>
     <button id="pendenciasBtn" class="ghost" type="button">📋 Pendências de hoje</button>
     <button id="avisoBtn" class="ghost" type="button" aria-pressed="false">🔕 Avisos desligados</button>
     <button id="pushBtn" class="ghost" type="button" aria-pressed="false">📲 Ativar notificações neste aparelho</button>

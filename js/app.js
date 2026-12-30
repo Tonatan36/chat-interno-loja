@@ -32,15 +32,16 @@ function aplicarTema(tema, salvar) {
   document.documentElement.dataset.tema = temaAtual;
   const meta = document.querySelector('meta[name="theme-color"]');
   if (meta) meta.content = temaAtual === 'escuro' ? '#14162e' : '#2b2d56';
-  const btn = $('temaBtn');
-  if (btn) {
+  for (const btn of [$('temaBtn'), $('temaBtnLogin')]) {
+    if (!btn) continue;
     btn.textContent = rotuloBotaoTema(temaAtual);
     btn.setAttribute('aria-pressed', String(temaAtual === 'escuro'));
   }
   if (salvar) localStorage.setItem(CHAVE_TEMA, temaAtual);
 }
 aplicarTema(temaAtual, false);
-$('temaBtn')?.addEventListener('click', () => aplicarTema(alternarTema(temaAtual), true));
+for (const id of ['temaBtn', 'temaBtnLogin'])
+  $(id)?.addEventListener('click', () => aplicarTema(alternarTema(temaAtual), true));
 // Sem escolha salva, acompanha a troca de tema do sistema ao vivo.
 matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', ev => {
   if (!localStorage.getItem(CHAVE_TEMA)) aplicarTema(ev.matches ? 'escuro' : 'claro', false);

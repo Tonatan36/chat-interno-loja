@@ -817,3 +817,13 @@ test('selo + título: total soma salas e privados, título alterna e limpa', asy
   assert.ok(app.includes('navigator.clearAppBadge'));
   assert.ok(app.includes('atualizarSeloETitulo(totalNaoLidas(porSala, porPessoa))'));
 });
+
+test('tema visível: botão no login e logo abaixo do perfil, sem rolar', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const ler = p => readFile(new URL(p, import.meta.url), 'utf8');
+  const [html, app] = await Promise.all([ler('../index.html'), ler('../js/app.js')]);
+  assert.ok(html.includes('id="temaBtnLogin"'));
+  // Na barra lateral, tema vem antes de SALAS (não depois da lista ONLINE).
+  assert.ok(html.indexOf('id="temaBtn"') < html.indexOf('<h2>SALAS</h2>'));
+  assert.ok(app.includes("'temaBtnLogin'"));
+});
