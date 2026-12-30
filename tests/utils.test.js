@@ -334,12 +334,12 @@ test('bug Avisos/Minha foto: handlers antes da sessão e cache versionado', asyn
   }
   assert.doesNotMatch(app, /^if \(demo\) iniciarDemo\(\);/m);
   // Tela nova nunca pode rodar com JS/CSS antigos do cache (foi o bug real).
-  assert.match(html, /js\/app\.js\?v=11/);
-  assert.match(html, /style\.css\?v=11/);
-  assert.match(app, /from '\.\/utils\.js\?v=11'/);
-  assert.match(app, /from '\.\/config\.js\?v=11'/);
-  assert.match(sw, /chat-loja-casca-v11/);
-  assert.match(sw, /js\/app\.js\?v=11/);
+  assert.match(html, /js\/app\.js\?v=12/);
+  assert.match(html, /style\.css\?v=12/);
+  assert.match(app, /from '\.\/utils\.js\?v=12'/);
+  assert.match(app, /from '\.\/config\.js\?v=12'/);
+  assert.match(sw, /chat-loja-casca-v12/);
+  assert.match(sw, /js\/app\.js\?v=12/);
   assert.match(app, /updateViaCache: 'none'/);
 });
 
@@ -490,7 +490,7 @@ test('mobile: menu gaveta ☰, conversa tela cheia, fecha ao escolher', async ()
   assert.match(app, /async function trocarSala\(salaId\) \{\s*fecharMenuMobile\(\);/);
   assert.match(app, /async function trocarPrivado\(pessoaId\) \{\s*fecharMenuMobile\(\);/);
   assert.ok(app.indexOf("$('menuBtn')") < app.indexOf('iniciarSessao();'));
-  assert.ok(html.includes('style.css?v=11') && html.includes('js/app.js?v=11'));
+  assert.ok(html.includes('style.css?v=12') && html.includes('js/app.js?v=12'));
 });
 
 test('fases 1-2: package module, online por id, trigger apagada sem fixar', async () => {
@@ -573,7 +573,7 @@ test('fase 3: compressão, foto renovada, conexão, manter anexo, paginação', 
   assert.match(imagem, /imageOrientation: 'from-image'/);
   assert.match(app, /comprimirImagem\(arquivo\)/);
   assert.match(app, /comprimirImagem\(arquivo, 512\)/);
-  assert.match(sw, /js\/imagem\.js\?v=11/);
+  assert.match(sw, /js\/imagem\.js\?v=12/);
   // Foto de perfil renova em 50 min e no onerror.
   assert.match(app, /50 \* 60 \* 1000/);
   assert.match(app, /renovarFotosExpiradas/);
@@ -692,7 +692,7 @@ test('operação: RLS status/enquete/confirmação/encaminhar/Avisos, sem busca'
   // Transcrição: botão preparado, sem inventar texto nem chave no cliente.
   assert.match(app, /Transcrição ainda não ativada/);
   assert.doesNotMatch(html, /id="busca|Buscar conversa/);
-  assert.ok(html.includes('style.css?v=11') && html.includes('js/app.js?v=11'));
+  assert.ok(html.includes('style.css?v=12') && html.includes('js/app.js?v=12'));
 });
 
 test('web push: destinatários sem vazar privado + conversa do toque', async () => {
@@ -767,6 +767,31 @@ test('web push: tabela/RLS, função, SW e botão; privada fora do repo', async 
     'pushManager.subscribe', 'conversaDoParametro']) {
     assert.ok(app.includes(nome) || nome === 'ativarPush', `app sem ${nome}`);
   }
-  assert.ok(html.includes('style.css?v=11') && html.includes('js/app.js?v=11'));
-  assert.ok(sw.includes('chat-loja-casca-v11'));
+  assert.ok(html.includes('style.css?v=12') && html.includes('js/app.js?v=12'));
+  assert.ok(sw.includes('chat-loja-casca-v12'));
+});
+
+test('modo claro/escuro: salvo manda, 1ª vez segue o sistema', async () => {
+  const { CHAVE_TEMA, temaInicial, alternarTema, rotuloBotaoTema } =
+    await import('../js/utils.js');
+  assert.equal(CHAVE_TEMA, 'chat-tema');
+  assert.equal(temaInicial('escuro', false), 'escuro');
+  assert.equal(temaInicial('claro', true), 'claro');
+  assert.equal(temaInicial(null, true), 'escuro');
+  assert.equal(temaInicial(null, false), 'claro');
+  assert.equal(temaInicial('lixo', true), 'escuro');
+  assert.equal(alternarTema('claro'), 'escuro');
+  assert.equal(alternarTema('escuro'), 'claro');
+  assert.match(rotuloBotaoTema('claro'), /Modo escuro/);
+  assert.match(rotuloBotaoTema('escuro'), /Modo claro/);
+  const { readFile } = await import('node:fs/promises');
+  const ler = p => readFile(new URL(p, import.meta.url), 'utf8');
+  const [html, app, css] = await Promise.all([
+    ler('../index.html'), ler('../js/app.js'), ler('../style.css')]);
+  assert.ok(html.includes('id="temaBtn"'));
+  assert.ok(html.includes("prefers-color-scheme: dark")); // antes de pintar
+  assert.ok(app.includes('localStorage.setItem(CHAVE_TEMA'));
+  assert.ok(css.includes('[data-tema="escuro"]'));
+  // Claro mantém as cores da loja.
+  assert.ok(css.includes('#fece2e') && css.includes('#2b2d56'));
 });

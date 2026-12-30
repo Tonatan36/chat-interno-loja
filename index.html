@@ -4,7 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Chat Interno da Loja</title>
-<link rel="stylesheet" href="style.css?v=11">
+<script>
+// Tema antes de pintar (sem piscar): salvo no aparelho, senão o sistema.
+try{var t=localStorage.getItem('chat-tema');if(t!=='claro'&&t!=='escuro')t=matchMedia('(prefers-color-scheme: dark)').matches?'escuro':'claro';document.documentElement.dataset.tema=t;}catch(e){document.documentElement.dataset.tema='claro';}
+</script>
+<link rel="stylesheet" href="style.css?v=12">
 <link rel="manifest" href="manifest.webmanifest">
 <meta name="theme-color" content="#2b2d56">
 <link rel="icon" href="f2e30d26-f081-4435-a977-0d5b37a580ae.png">
@@ -66,6 +70,7 @@
     <nav id="equipe" aria-label="Equipe ativa, conversa privada"></nav>
     <h2>ONLINE (<span id="onlineCount">0</span>)</h2>
     <ul id="onlineList" class="online"></ul>
+    <button id="temaBtn" class="ghost" type="button" aria-pressed="false">🌙 Modo escuro</button>
     <button id="pendenciasBtn" class="ghost" type="button">📋 Pendências de hoje</button>
     <button id="avisoBtn" class="ghost" type="button" aria-pressed="false">🔕 Avisos desligados</button>
     <button id="pushBtn" class="ghost" type="button" aria-pressed="false">📲 Ativar notificações neste aparelho</button>
@@ -151,6 +156,6 @@
   <button id="pendenciasFechar" class="secondary" type="button">Fechar</button></header>
   <div id="pendenciasLista" class="painel-lista"></div></div>
 </section>
-<script type="module" src="js/app.js?v=11"></script>
+<script type="module" src="js/app.js?v=12"></script>
 </body>
 </html>

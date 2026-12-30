@@ -639,3 +639,18 @@ export function urlDaConversa(conversa) {
   const c = conversaDoPush(conversa);
   return c ? `./?conversa=${c.tipo}:${c.id}` : './';
 }
+
+// --- Modo claro/escuro ---
+// Preferência salva no aparelho (localStorage). Primeira vez (sem salvo
+// válido): segue o sistema (prefers-color-scheme).
+export const CHAVE_TEMA = 'chat-tema';
+export function temaInicial(salvo, sistemaEscuro) {
+  if (salvo === 'claro' || salvo === 'escuro') return salvo;
+  return sistemaEscuro ? 'escuro' : 'claro';
+}
+export function alternarTema(atual) {
+  return atual === 'escuro' ? 'claro' : 'escuro';
+}
+export function rotuloBotaoTema(atual) {
+  return atual === 'escuro' ? '☀️ Modo claro' : '🌙 Modo escuro';
+}
