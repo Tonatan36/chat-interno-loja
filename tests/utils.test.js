@@ -794,4 +794,10 @@ test('modo claro/escuro: salvo manda, 1ª vez segue o sistema', async () => {
   assert.ok(css.includes('[data-tema="escuro"]'));
   // Claro mantém as cores da loja.
   assert.ok(css.includes('#fece2e') && css.includes('#2b2d56'));
+  // Escuro sem preto puro nas bolhas: outros em cinza-azulado, minha em
+  // amarelo suave da loja com texto marinho (pedido do Ewerton 30/12).
+  assert.ok(css.includes('[data-tema="escuro"] .msg{background:#3a4470;color:#f2f4ff'));
+  assert.ok(css.includes('[data-tema="escuro"] .msg.minha{background:#e3c25c;color:#2b2d56'));
+  assert.ok(!css.includes('.msg{background:#1e2044'));
+  assert.ok(!css.includes('.msg.minha{background:#3d3410'));
 });
