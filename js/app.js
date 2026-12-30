@@ -1,5 +1,5 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
-import { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, VAPID_PUBLIC_KEY } from './config.js?v=11';
+import { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, VAPID_PUBLIC_KEY } from './config.js?v=12';
 import { SALAS, emailDoNome, validarMensagem, contarNaoLidas, horaCurta,
   validarAnexo, formatarTamanho, caminhoAnexo, validarCadastro, perfilPendente, rotuloPapel,
   escolherMimeAudio, mimeBaseAudio, nomeArquivoAudio, ehAudio, formatarDuracao,
@@ -14,13 +14,36 @@ import { SALAS, emailDoNome, validarMensagem, contarNaoLidas, horaCurta,
   REACOES, STATUS_OPERACIONAL, proximoStatus, resumoReacaoEmoji, fuiMencionado,
   deveAvisarComMencao, filtrarRespostasRapidas, validarEnquete, resumoEnquete,
   pendenciasDoDia, podePostarNaSala, confirmacaoResumo, slugNome,
-  chaveVapidBytes, inscricaoPushValida, conversaDoPush, conversaDoParametro } from './utils.js?v=11';
-import { comprimirImagem } from './imagem.js?v=11';
+  chaveVapidBytes, inscricaoPushValida, conversaDoPush, conversaDoParametro, CHAVE_TEMA, temaInicial, alternarTema, rotuloBotaoTema } from './utils.js?v=12';
+import { comprimirImagem } from './imagem.js?v=12';
 
 const $ = id => document.getElementById(id);
 const demo = new URLSearchParams(location.search).has('demo');
 const configurado = Boolean(SUPABASE_URL && SUPABASE_PUBLISHABLE_KEY);
 const supabase = configurado ? createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, VAPID_PUBLIC_KEY) : null;
+
+
+// --- Modo claro/escuro: salvo no aparelho; 1ª vez segue o sistema ---
+let temaAtual = temaInicial(localStorage.getItem(CHAVE_TEMA),
+  matchMedia('(prefers-color-scheme: dark)').matches);
+function aplicarTema(tema, salvar) {
+  temaAtual = tema === 'escuro' ? 'escuro' : 'claro';
+  document.documentElement.dataset.tema = temaAtual;
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.content = temaAtual === 'escuro' ? '#14162e' : '#2b2d56';
+  const btn = $('temaBtn');
+  if (btn) {
+    btn.textContent = rotuloBotaoTema(temaAtual);
+    btn.setAttribute('aria-pressed', String(temaAtual === 'escuro'));
+  }
+  if (salvar) localStorage.setItem(CHAVE_TEMA, temaAtual);
+}
+aplicarTema(temaAtual, false);
+$('temaBtn')?.addEventListener('click', () => aplicarTema(alternarTema(temaAtual), true));
+// Sem escolha salva, acompanha a troca de tema do sistema ao vivo.
+matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', ev => {
+  if (!localStorage.getItem(CHAVE_TEMA)) aplicarTema(ev.matches ? 'escuro' : 'claro', false);
+});
 
 let eu = null;              // { id, nome, papel }
 let conversaAtual = { tipo: 'sala', id: 'geral' }; // ou { tipo:'privado', id: pessoaId }
