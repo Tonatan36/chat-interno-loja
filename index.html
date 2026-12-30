@@ -8,7 +8,7 @@
 // Tema antes de pintar (sem piscar): salvo no aparelho, senão o sistema.
 try{var t=localStorage.getItem('chat-tema');if(t!=='claro'&&t!=='escuro')t=matchMedia('(prefers-color-scheme: dark)').matches?'escuro':'claro';document.documentElement.dataset.tema=t;}catch(e){document.documentElement.dataset.tema='claro';}
 </script>
-<link rel="stylesheet" href="style.css?v=12">
+<link rel="stylesheet" href="style.css?v=13">
 <link rel="manifest" href="manifest.webmanifest">
 <meta name="theme-color" content="#2b2d56">
 <link rel="icon" href="f2e30d26-f081-4435-a977-0d5b37a580ae.png">
@@ -156,6 +156,6 @@ try{var t=localStorage.getItem('chat-tema');if(t!=='claro'&&t!=='escuro')t=match
   <button id="pendenciasFechar" class="secondary" type="button">Fechar</button></header>
   <div id="pendenciasLista" class="painel-lista"></div></div>
 </section>
-<script type="module" src="js/app.js?v=12"></script>
+<script type="module" src="js/app.js?v=13"></script>
 </body>
 </html>

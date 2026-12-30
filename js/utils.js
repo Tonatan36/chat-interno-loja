@@ -654,3 +654,17 @@ export function alternarTema(atual) {
 export function rotuloBotaoTema(atual) {
   return atual === 'escuro' ? '☀️ Modo claro' : '🌙 Modo escuro';
 }
+
+// --- Selo no ícone + título da aba (pedido 30/12) ---
+export const TITULO_BASE = 'Chat Interno da Loja';
+export function totalNaoLidas(porSala = {}, porPessoa = {}) {
+  const soma = o => Object.values(o || {}).reduce((a, n) => a + (Number(n) > 0 ? Number(n) : 0), 0);
+  return soma(porSala) + soma(porPessoa);
+}
+// alternando=true mostra o aviso; false volta ao título com a contagem.
+export function tituloAba(total, alternando = false) {
+  const n = Number(total) > 0 ? Math.floor(Number(total)) : 0;
+  if (!n) return TITULO_BASE;
+  const rotulo = n > 99 ? '99+' : String(n);
+  return alternando ? `(${rotulo}) Nova mensagem · Chat Loja` : `(${rotulo}) ${TITULO_BASE}`;
+}

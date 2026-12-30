@@ -1,5 +1,5 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
-import { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, VAPID_PUBLIC_KEY } from './config.js?v=12';
+import { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, VAPID_PUBLIC_KEY } from './config.js?v=13';
 import { SALAS, emailDoNome, validarMensagem, contarNaoLidas, horaCurta,
   validarAnexo, formatarTamanho, caminhoAnexo, validarCadastro, perfilPendente, rotuloPapel,
   escolherMimeAudio, mimeBaseAudio, nomeArquivoAudio, ehAudio, formatarDuracao,
@@ -14,8 +14,9 @@ import { SALAS, emailDoNome, validarMensagem, contarNaoLidas, horaCurta,
   REACOES, STATUS_OPERACIONAL, proximoStatus, resumoReacaoEmoji, fuiMencionado,
   deveAvisarComMencao, filtrarRespostasRapidas, validarEnquete, resumoEnquete,
   pendenciasDoDia, podePostarNaSala, confirmacaoResumo, slugNome,
-  chaveVapidBytes, inscricaoPushValida, conversaDoPush, conversaDoParametro, CHAVE_TEMA, temaInicial, alternarTema, rotuloBotaoTema } from './utils.js?v=12';
-import { comprimirImagem } from './imagem.js?v=12';
+  chaveVapidBytes, inscricaoPushValida, conversaDoPush, conversaDoParametro, CHAVE_TEMA, temaInicial, alternarTema, rotuloBotaoTema,
+  totalNaoLidas, tituloAba, TITULO_BASE } from './utils.js?v=13';
+import { comprimirImagem } from './imagem.js?v=13';
 
 const $ = id => document.getElementById(id);
 const demo = new URLSearchParams(location.search).has('demo');
@@ -147,6 +148,7 @@ function mostrarPendente(user, nome, papel) {
 }
 
 function mostrarLogin() {
+  atualizarSeloETitulo(0); // sair limpa selo e título
   usuarioPendente = null;
   $('pendenteView').hidden = true;
   $('appView').hidden = true;
@@ -599,9 +601,34 @@ function limparAnexoPendente() {
   $('anexoInfo').textContent = '';
 }
 
+// Selo no ícone do app instalado (Badging API; onde não há suporte,
+// simplesmente não aparece) + título da aba alternando até ler tudo.
+let seloTotal = 0, seloTimer = null, seloAlternando = false;
+function atualizarSeloETitulo(total) {
+  seloTotal = total;
+  try {
+    const p = total > 0 ? navigator.setAppBadge?.(total) : navigator.clearAppBadge?.();
+    p?.catch?.(() => {});
+  } catch { /* sem selo neste navegador/aparelho */ }
+  if (!total) {
+    clearInterval(seloTimer); seloTimer = null; seloAlternando = false;
+    document.title = TITULO_BASE;
+    return;
+  }
+  document.title = tituloAba(total, seloAlternando);
+  if (!seloTimer) {
+    seloTimer = setInterval(() => {
+      seloAlternando = !seloAlternando;
+      document.title = tituloAba(seloTotal, seloAlternando);
+    }, 1000);
+  }
+}
 function atualizarNaoLidas() {
-  desenharSalas(contarNaoLidas(mensagens, leituras, eu.id));
-  desenharEquipe(contarNaoLidasPrivadas(mensagens, leiturasPrivadas, eu.id));
+  const porSala = contarNaoLidas(mensagens, leituras, eu.id);
+  const porPessoa = contarNaoLidasPrivadas(mensagens, leiturasPrivadas, eu.id);
+  desenharSalas(porSala);
+  desenharEquipe(porPessoa);
+  atualizarSeloETitulo(totalNaoLidas(porSala, porPessoa));
 }
 
 async function marcarLida(salaId) {
@@ -912,7 +939,7 @@ function assinarRealtime() {
       const pessoas = Object.values(estado).flat().filter(p => p.nome && p.id);
       const unicos = [...new Map(pessoas.map(p => [p.id, p])).values()];
       onlineIds = new Set(pessoas.map(p => p.id).filter(Boolean));
-      desenharEquipe(contarNaoLidasPrivadas(mensagens, leiturasPrivadas, eu.id));
+      atualizarNaoLidas();
       $('onlineCount').textContent = String(unicos.length);
       const ul = $('onlineList');
       ul.replaceChildren(...unicos.map(p => {
@@ -1027,6 +1054,7 @@ function iniciarDemo() {
     anexo_nome: 'audio-20261228-155100.webm', anexo_tipo: 'audio/webm', anexo_tamanho: 68400 });
   desenharSalas({ balcao: 2, avisos: 1 });
   desenharEquipe({ 'demo-Carlos': 1 });
+  atualizarSeloETitulo(totalNaoLidas({ balcao: 2, avisos: 1 }, { 'demo-Carlos': 1 }));
   desenharMensagens(false, true);
 }
 

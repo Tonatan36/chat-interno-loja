@@ -334,12 +334,12 @@ test('bug Avisos/Minha foto: handlers antes da sessão e cache versionado', asyn
   }
   assert.doesNotMatch(app, /^if \(demo\) iniciarDemo\(\);/m);
   // Tela nova nunca pode rodar com JS/CSS antigos do cache (foi o bug real).
-  assert.match(html, /js\/app\.js\?v=12/);
-  assert.match(html, /style\.css\?v=12/);
-  assert.match(app, /from '\.\/utils\.js\?v=12'/);
-  assert.match(app, /from '\.\/config\.js\?v=12'/);
-  assert.match(sw, /chat-loja-casca-v12/);
-  assert.match(sw, /js\/app\.js\?v=12/);
+  assert.match(html, /js\/app\.js\?v=13/);
+  assert.match(html, /style\.css\?v=13/);
+  assert.match(app, /from '\.\/utils\.js\?v=13'/);
+  assert.match(app, /from '\.\/config\.js\?v=13'/);
+  assert.match(sw, /chat-loja-casca-v13/);
+  assert.match(sw, /js\/app\.js\?v=13/);
   assert.match(app, /updateViaCache: 'none'/);
 });
 
@@ -490,7 +490,7 @@ test('mobile: menu gaveta ☰, conversa tela cheia, fecha ao escolher', async ()
   assert.match(app, /async function trocarSala\(salaId\) \{\s*fecharMenuMobile\(\);/);
   assert.match(app, /async function trocarPrivado\(pessoaId\) \{\s*fecharMenuMobile\(\);/);
   assert.ok(app.indexOf("$('menuBtn')") < app.indexOf('iniciarSessao();'));
-  assert.ok(html.includes('style.css?v=12') && html.includes('js/app.js?v=12'));
+  assert.ok(html.includes('style.css?v=13') && html.includes('js/app.js?v=13'));
 });
 
 test('fases 1-2: package module, online por id, trigger apagada sem fixar', async () => {
@@ -573,7 +573,7 @@ test('fase 3: compressão, foto renovada, conexão, manter anexo, paginação', 
   assert.match(imagem, /imageOrientation: 'from-image'/);
   assert.match(app, /comprimirImagem\(arquivo\)/);
   assert.match(app, /comprimirImagem\(arquivo, 512\)/);
-  assert.match(sw, /js\/imagem\.js\?v=12/);
+  assert.match(sw, /js\/imagem\.js\?v=13/);
   // Foto de perfil renova em 50 min e no onerror.
   assert.match(app, /50 \* 60 \* 1000/);
   assert.match(app, /renovarFotosExpiradas/);
@@ -692,7 +692,7 @@ test('operação: RLS status/enquete/confirmação/encaminhar/Avisos, sem busca'
   // Transcrição: botão preparado, sem inventar texto nem chave no cliente.
   assert.match(app, /Transcrição ainda não ativada/);
   assert.doesNotMatch(html, /id="busca|Buscar conversa/);
-  assert.ok(html.includes('style.css?v=12') && html.includes('js/app.js?v=12'));
+  assert.ok(html.includes('style.css?v=13') && html.includes('js/app.js?v=13'));
 });
 
 test('web push: destinatários sem vazar privado + conversa do toque', async () => {
@@ -767,8 +767,8 @@ test('web push: tabela/RLS, função, SW e botão; privada fora do repo', async 
     'pushManager.subscribe', 'conversaDoParametro']) {
     assert.ok(app.includes(nome) || nome === 'ativarPush', `app sem ${nome}`);
   }
-  assert.ok(html.includes('style.css?v=12') && html.includes('js/app.js?v=12'));
-  assert.ok(sw.includes('chat-loja-casca-v12'));
+  assert.ok(html.includes('style.css?v=13') && html.includes('js/app.js?v=13'));
+  assert.ok(sw.includes('chat-loja-casca-v13'));
 });
 
 test('modo claro/escuro: salvo manda, 1ª vez segue o sistema', async () => {
@@ -800,4 +800,20 @@ test('modo claro/escuro: salvo manda, 1ª vez segue o sistema', async () => {
   assert.ok(css.includes('[data-tema="escuro"] .msg.minha{background:#e3c25c;color:#2b2d56'));
   assert.ok(!css.includes('.msg{background:#1e2044'));
   assert.ok(!css.includes('.msg.minha{background:#3d3410'));
+});
+
+test('selo + título: total soma salas e privados, título alterna e limpa', async () => {
+  const { totalNaoLidas, tituloAba, TITULO_BASE } = await import('../js/utils.js');
+  assert.equal(totalNaoLidas({ balcao: 2, avisos: 1 }, { carlos: 1 }), 4);
+  assert.equal(totalNaoLidas({}, {}), 0);
+  assert.equal(totalNaoLidas(null, undefined), 0);
+  assert.equal(tituloAba(0), TITULO_BASE);
+  assert.equal(tituloAba(3), '(3) Chat Interno da Loja');
+  assert.equal(tituloAba(3, true), '(3) Nova mensagem · Chat Loja');
+  assert.equal(tituloAba(150, true), '(99+) Nova mensagem · Chat Loja');
+  const { readFile } = await import('node:fs/promises');
+  const app = await readFile(new URL('../js/app.js', import.meta.url), 'utf8');
+  assert.ok(app.includes('navigator.setAppBadge'));
+  assert.ok(app.includes('navigator.clearAppBadge'));
+  assert.ok(app.includes('atualizarSeloETitulo(totalNaoLidas(porSala, porPessoa))'));
 });
