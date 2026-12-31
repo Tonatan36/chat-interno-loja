@@ -1,5 +1,5 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
-import { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, VAPID_PUBLIC_KEY } from './config.js?v=13';
+import { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, VAPID_PUBLIC_KEY } from './config.js?v=14';
 import { SALAS, emailDoNome, validarMensagem, contarNaoLidas, horaCurta,
   validarAnexo, formatarTamanho, caminhoAnexo, validarCadastro, perfilPendente, rotuloPapel,
   escolherMimeAudio, mimeBaseAudio, nomeArquivoAudio, ehAudio, formatarDuracao,
@@ -15,8 +15,8 @@ import { SALAS, emailDoNome, validarMensagem, contarNaoLidas, horaCurta,
   deveAvisarComMencao, filtrarRespostasRapidas, validarEnquete, resumoEnquete,
   pendenciasDoDia, podePostarNaSala, confirmacaoResumo, slugNome,
   chaveVapidBytes, inscricaoPushValida, conversaDoPush, conversaDoParametro, CHAVE_TEMA, temaInicial, alternarTema, rotuloBotaoTema,
-  totalNaoLidas, tituloAba, TITULO_BASE } from './utils.js?v=13';
-import { comprimirImagem } from './imagem.js?v=13';
+  totalNaoLidas, tituloAba, TITULO_BASE, TIPOS_AGENDAMENTO, validarAgendamento, agendamentosAbertos, agendamentoVencido, arquivosDaConversa, rotuloQuando } from './utils.js?v=14';
+import { comprimirImagem } from './imagem.js?v=14';
 
 const $ = id => document.getElementById(id);
 const demo = new URLSearchParams(location.search).has('demo');
@@ -92,6 +92,7 @@ let conversasEsgotadas = new Set(); // conversa sem página anterior
 let carregandoAnteriores = false;
 let fotoRenovacaoTimer = null;
 let ultimaRenovacaoFotos = 0;
+let agendamentos = []; let agendamentosSemSql = false; let agendamentoTimer = null;
 let estadoConexao = navigator.onLine === false ? 'offline' : 'online';
 
 const DEMO_MSGS = [
@@ -843,6 +844,8 @@ async function carregarTudo() {
     else if (l.outro_id === eu.id) leiturasPrivadasOutros[l.usuario_id] = l.ultima_leitura_em;
   }
   reacoes = listaReacoes || [];
+  const ag = await supabase.from('chat_agendamentos').select('*').order('quando_em');
+  agendamentosSemSql = Boolean(ag.error); agendamentos = ag.data || [];
   await carregarFotos();
 }
 
@@ -935,6 +938,11 @@ function assinarRealtime() {
       mostrarApp(); desenharMensagens(true); atualizarNaoLidas(); assinarLigacoes();
       if (!$('painelView').hidden) desenharPainel();
     })
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'chat_agendamentos' }, payload => {
+      if (payload.eventType === 'DELETE') agendamentos = agendamentos.filter(a => a.id !== payload.old.id);
+      else if (payload.new?.id) { agendamentos = agendamentos.filter(a => a.id !== payload.new.id); agendamentos.push(payload.new); }
+      desenharOrganizacao(); atualizarBotaoOrganizacao();
+    })
     .on('presence', { event: 'sync' }, () => {
       const estado = canal.presenceState();
       const pessoas = Object.values(estado).flat().filter(p => p.nome && p.id);
@@ -998,7 +1006,7 @@ async function entrarComSessao(user) {
   mostrarApp();
   desenharMensagens(false, true);
   atualizarNaoLidas();
-  assinarRealtime();
+  assinarRealtime(); iniciarAgendamentos();
   assinarDigitando();
   assinarLigacoes();
   const conversaPush = conversaDoParametro(location.search);
@@ -2355,3 +2363,105 @@ async function iniciarSessao() {
   }
 }
 iniciarSessao();
+
+
+// --- Tarefa/lembrete/programada/arquivos: tudo no Supabase, nada local ---
+function destinoAtual() {
+  return conversaAtual.tipo === 'sala'
+    ? { sala_id: conversaAtual.id, destinatario_id: null }
+    : { sala_id: null, destinatario_id: conversaAtual.id };
+}
+function atualizarBotaoOrganizacao() {
+  const b = $('organizacaoBtn'); if (!b || !eu) return;
+  const n = agendamentosAbertos(agendamentos).filter(a => a.tipo !== 'mensagem').length;
+  b.textContent = `✅ Tarefas e lembretes${n ? ` (${n})` : ''}`;
+}
+async function processarProgramadas() {
+  if (!supabase || !eu || demo || agendamentosSemSql) return;
+  await supabase.rpc('chat_enviar_programadas').catch(() => null);
+  // Lembrete vencido do dono: aviso sonoro/visual 1x por abertura da tela.
+  const vencidos = agendamentos.filter(a => a.tipo === 'lembrete' && a.dono_id === eu.id && agendamentoVencido(a) && !a._avisado);
+  for (const a of vencidos) { a._avisado = true; tocarAviso(); }
+  atualizarBotaoOrganizacao();
+}
+function iniciarAgendamentos() {
+  atualizarBotaoOrganizacao(); processarProgramadas();
+  clearInterval(agendamentoTimer);
+  agendamentoTimer = setInterval(processarProgramadas, 60000);
+}
+function desenharOrganizacao() {
+  const lista = $('organizacaoLista'); if (!lista) return;
+  const dono = $('orgDono');
+  if (dono && eu) {
+    const atual = dono.value || eu.id;
+    dono.replaceChildren(...[...perfis.entries()].filter(([,p]) => p.ativo !== false)
+      .map(([id,p]) => { const o=document.createElement('option'); o.value=id; o.textContent=p.nome; return o; }));
+    dono.value = [...dono.options].some(o=>o.value===atual) ? atual : eu.id;
+  }
+  $('organizacaoErro').textContent = agendamentosSemSql
+    ? 'Falta rodar o SQL novo no Supabase para ativar tarefas/lembretes/programadas.' : '';
+  const itens = agendamentosAbertos(agendamentos);
+  lista.replaceChildren(...(itens.length ? itens.map(a => {
+    const div=document.createElement('div'); div.className='org-item'+(agendamentoVencido(a)?' vencida':'');
+    const txt=document.createElement('div');
+    const sala = a.sala_id ? (SALAS.find(x=>x.id===a.sala_id)?.nome || a.sala_id) : 'Privado';
+    txt.innerHTML=''; const st=document.createElement('strong');
+    st.textContent=`${TIPOS_AGENDAMENTO[a.tipo]||a.tipo}: ${a.texto}`;
+    const meta=document.createElement('div'); meta.className='org-meta';
+    meta.textContent=`${sala} · dono ${perfis.get(a.dono_id)?.nome||'Equipe'} · ${rotuloQuando(a.quando_em)}${agendamentoVencido(a)?' · vencido':''}`;
+    txt.append(st,meta); div.append(txt);
+    if (a.tipo !== 'mensagem' || a.autor_id === eu.id) {
+      const btn=document.createElement('button'); btn.className='secondary'; btn.type='button';
+      btn.textContent = a.tipo === 'mensagem' ? 'Cancelar' : 'Feito';
+      btn.onclick=async()=>{ const st2=a.tipo==='mensagem'?'cancelada':'feita';
+        const {error}=await supabase.from('chat_agendamentos').update({status:st2}).eq('id',a.id);
+        if(error) alert('Não foi possível atualizar.'); else {a.status=st2; desenharOrganizacao(); atualizarBotaoOrganizacao();} };
+      div.append(btn);
+    }
+    return div;
+  }) : [Object.assign(document.createElement('p'),{textContent:'Nada aberto. 🎉'})]));
+}
+async function criarAgendamento(tipo, texto, donoId, quandoLocal) {
+  const quando = new Date(quandoLocal);
+  const erro = validarAgendamento(tipo, texto, quando.toISOString());
+  if (erro) throw new Error(erro);
+  if (demo) throw new Error('Demo não salva.');
+  const { data, error } = await supabase.from('chat_agendamentos').insert({
+    tipo, texto: texto.trim(), autor_id: eu.id, dono_id: donoId || eu.id,
+    quando_em: quando.toISOString(), status: tipo==='mensagem'?'aguardando':'aberta', ...destinoAtual(),
+  }).select().single();
+  if (error) throw new Error('Não salvou. Confira se o SQL novo já rodou no Supabase.');
+  agendamentos.push(data); desenharOrganizacao(); atualizarBotaoOrganizacao();
+}
+$('organizacaoBtn')?.addEventListener('click', () => { desenharOrganizacao(); $('organizacaoView').hidden=false; fecharMenuMobile(); });
+$('organizacaoFechar')?.addEventListener('click', () => { $('organizacaoView').hidden=true; });
+$('organizacaoForm')?.addEventListener('submit', async ev => { ev.preventDefault();
+  try { await criarAgendamento($('orgTipo').value, $('orgTexto').value, $('orgDono').value, $('orgQuando').value);
+    $('orgTexto').value=''; } catch(e){ $('organizacaoErro').textContent=e.message; } });
+$('programarBtn')?.addEventListener('click', () => { $('programarTexto').value=$('texto').value; $('programarErro').textContent=''; $('programarView').hidden=false; });
+$('programarFechar')?.addEventListener('click', () => { $('programarView').hidden=true; });
+$('programarForm')?.addEventListener('submit', async ev => { ev.preventDefault();
+  try { await criarAgendamento('mensagem', $('programarTexto').value, eu.id, $('programarQuando').value);
+    $('texto').value=''; $('programarView').hidden=true; alert('Mensagem programada. Ela envia no horário quando alguém da equipe estiver com o chat aberto.');
+  } catch(e){ $('programarErro').textContent=e.message; } });
+async function abrirArquivos() {
+  $('arquivosView').hidden=false;
+  const lista=$('arquivosLista'); lista.replaceChildren(Object.assign(document.createElement('p'),{textContent:'Carregando...'}));
+  let itens = arquivosDaConversa(mensagens, conversaAtual, eu.id);
+  if (supabase && !demo) {
+    let q=supabase.from('chat_mensagens').select('*').not('anexo_path','is',null).is('apagado_em',null)
+      .order('criado_em',{ascending:false}).limit(200);
+    q = conversaAtual.tipo==='sala' ? q.eq('sala_id',conversaAtual.id)
+      : q.is('sala_id',null).or(`and(autor_id.eq.${eu.id},destinatario_id.eq.${conversaAtual.id}),and(autor_id.eq.${conversaAtual.id},destinatario_id.eq.${eu.id})`);
+    const {data,error}=await q; if(!error && data) itens=data;
+  }
+  lista.replaceChildren(...(itens.length ? itens.map(m=>{ const d=document.createElement('div'); d.className='org-item';
+    const t=document.createElement('div'); const st=document.createElement('strong'); st.textContent=`${iconeAnexo(m.anexo_tipo)} ${m.anexo_nome||'Arquivo'}`;
+    const meta=document.createElement('div'); meta.className='org-meta';
+    meta.textContent=`${perfis.get(m.autor_id)?.nome||m.autor_nome||'Equipe'} · ${rotuloQuando(m.criado_em)} · ${formatarTamanho(m.anexo_tamanho)}`;
+    t.append(st,meta); const b=document.createElement('button'); b.className='secondary'; b.type='button'; b.textContent='Abrir';
+    b.onclick=()=>abrirAnexo(m,b,d); d.append(t,b); return d; })
+    : [Object.assign(document.createElement('p'),{textContent:'Nenhum arquivo nesta conversa ainda.'})]));
+}
+$('arquivosBtn')?.addEventListener('click', abrirArquivos);
+$('arquivosFechar')?.addEventListener('click', () => { $('arquivosView').hidden=true; });

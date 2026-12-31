@@ -334,12 +334,12 @@ test('bug Avisos/Minha foto: handlers antes da sessão e cache versionado', asyn
   }
   assert.doesNotMatch(app, /^if \(demo\) iniciarDemo\(\);/m);
   // Tela nova nunca pode rodar com JS/CSS antigos do cache (foi o bug real).
-  assert.match(html, /js\/app\.js\?v=13/);
-  assert.match(html, /style\.css\?v=13/);
-  assert.match(app, /from '\.\/utils\.js\?v=13'/);
-  assert.match(app, /from '\.\/config\.js\?v=13'/);
-  assert.match(sw, /chat-loja-casca-v13/);
-  assert.match(sw, /js\/app\.js\?v=13/);
+  assert.match(html, /js\/app\.js\?v=14/);
+  assert.match(html, /style\.css\?v=14/);
+  assert.match(app, /from '\.\/utils\.js\?v=14'/);
+  assert.match(app, /from '\.\/config\.js\?v=14'/);
+  assert.match(sw, /chat-loja-casca-v14/);
+  assert.match(sw, /js\/app\.js\?v=14/);
   assert.match(app, /updateViaCache: 'none'/);
 });
 
@@ -490,7 +490,7 @@ test('mobile: menu gaveta ☰, conversa tela cheia, fecha ao escolher', async ()
   assert.match(app, /async function trocarSala\(salaId\) \{\s*fecharMenuMobile\(\);/);
   assert.match(app, /async function trocarPrivado\(pessoaId\) \{\s*fecharMenuMobile\(\);/);
   assert.ok(app.indexOf("$('menuBtn')") < app.indexOf('iniciarSessao();'));
-  assert.ok(html.includes('style.css?v=13') && html.includes('js/app.js?v=13'));
+  assert.ok(html.includes('style.css?v=14') && html.includes('js/app.js?v=14'));
 });
 
 test('fases 1-2: package module, online por id, trigger apagada sem fixar', async () => {
@@ -573,7 +573,7 @@ test('fase 3: compressão, foto renovada, conexão, manter anexo, paginação', 
   assert.match(imagem, /imageOrientation: 'from-image'/);
   assert.match(app, /comprimirImagem\(arquivo\)/);
   assert.match(app, /comprimirImagem\(arquivo, 512\)/);
-  assert.match(sw, /js\/imagem\.js\?v=13/);
+  assert.match(sw, /js\/imagem\.js\?v=14/);
   // Foto de perfil renova em 50 min e no onerror.
   assert.match(app, /50 \* 60 \* 1000/);
   assert.match(app, /renovarFotosExpiradas/);
@@ -692,7 +692,7 @@ test('operação: RLS status/enquete/confirmação/encaminhar/Avisos, sem busca'
   // Transcrição: botão preparado, sem inventar texto nem chave no cliente.
   assert.match(app, /Transcrição ainda não ativada/);
   assert.doesNotMatch(html, /id="busca|Buscar conversa/);
-  assert.ok(html.includes('style.css?v=13') && html.includes('js/app.js?v=13'));
+  assert.ok(html.includes('style.css?v=14') && html.includes('js/app.js?v=14'));
 });
 
 test('web push: destinatários sem vazar privado + conversa do toque', async () => {
@@ -767,8 +767,8 @@ test('web push: tabela/RLS, função, SW e botão; privada fora do repo', async 
     'pushManager.subscribe', 'conversaDoParametro']) {
     assert.ok(app.includes(nome) || nome === 'ativarPush', `app sem ${nome}`);
   }
-  assert.ok(html.includes('style.css?v=13') && html.includes('js/app.js?v=13'));
-  assert.ok(sw.includes('chat-loja-casca-v13'));
+  assert.ok(html.includes('style.css?v=14') && html.includes('js/app.js?v=14'));
+  assert.ok(sw.includes('chat-loja-casca-v14'));
 });
 
 test('modo claro/escuro: salvo manda, 1ª vez segue o sistema', async () => {
@@ -826,4 +826,26 @@ test('tema visível: botão no login e logo abaixo do perfil, sem rolar', async 
   // Na barra lateral, tema vem antes de SALAS (não depois da lista ONLINE).
   assert.ok(html.indexOf('id="temaBtn"') < html.indexOf('<h2>SALAS</h2>'));
   assert.ok(app.includes("'temaBtnLogin'"));
+});
+
+test('tarefa/lembrete/programada/arquivos: valida, ordena, filtra conversa', async () => {
+  const { validarAgendamento, agendamentosAbertos, agendamentoVencido, arquivosDaConversa } = await import('../js/utils.js');
+  const agora = new Date('2026-12-31T10:00:00');
+  assert.equal(validarAgendamento('tarefa','Conferir','2026-12-31T11:00:00',agora), null);
+  assert.match(validarAgendamento('mensagem','Oi','2026-12-31T09:00:00',agora), /futuro/);
+  assert.match(validarAgendamento('tarefa','','2026-12-31T11:00:00',agora), /texto/);
+  const lista=[{status:'aberta',quando_em:'2026-12-31T12:00:00'},{status:'feita',quando_em:'2026-12-31T08:00:00'},{status:'aguardando',quando_em:'2026-12-31T09:00:00'}];
+  assert.equal(agendamentosAbertos(lista,agora).length,2);
+  assert.equal(agendamentoVencido(lista[2],agora),true);
+  const msgs=[{id:'1',sala_id:'geral',autor_id:'a',anexo_path:'a/x.pdf',criado_em:'2026-12-31T09:00:00'},
+    {id:'2',sala_id:'balcao',autor_id:'a',anexo_path:'a/y.pdf',criado_em:'2026-12-31T10:00:00'},
+    {id:'3',sala_id:'geral',autor_id:'a',texto:'sem anexo',criado_em:'2026-12-31T11:00:00'}];
+  assert.deepEqual(arquivosDaConversa(msgs,{tipo:'sala',id:'geral'},'eu').map(m=>m.id),['1']);
+  const { readFile } = await import('node:fs/promises');
+  const [html,app,sql]=await Promise.all(['../index.html','../js/app.js','../supabase/schema.sql'].map(p=>readFile(new URL(p,import.meta.url),'utf8')));
+  assert.ok(html.includes('id="organizacaoBtn"') && html.indexOf('id="organizacaoBtn"') < html.indexOf('<h2>SALAS</h2>'));
+  assert.ok(html.includes('id="arquivosBtn"') && html.includes('id="programarBtn"'));
+  assert.ok(app.includes("chat_enviar_programadas") && app.includes("chat_agendamentos"));
+  assert.ok(sql.includes('create table if not exists public.chat_agendamentos'));
+  assert.ok(sql.includes('enable row level security'));
 });

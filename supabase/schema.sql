@@ -937,3 +937,73 @@ revoke all on public.chat_kpi_storage_mensal from public, anon, authenticated;
 -- Cadastro estranho/desconhecido: NÃO ative; apague o usuário em
 -- Authentication > Users (o perfil some junto, on delete cascade).
 -- ============================================================
+
+-- Tarefa com dono/prazo, lembrete e mensagem programada (31/12/2026).
+-- Uma tabela só, sincronizada; privado só o par vê. Rodar de novo é seguro.
+create table if not exists public.chat_agendamentos (
+  id uuid primary key default gen_random_uuid(),
+  tipo text not null check (tipo in ('tarefa','lembrete','mensagem')),
+  texto text not null check (char_length(btrim(texto)) between 1 and 500),
+  sala_id text references public.chat_salas(id),
+  destinatario_id uuid references public.chat_perfis(id),
+  autor_id uuid not null references public.chat_perfis(id),
+  dono_id uuid not null references public.chat_perfis(id),
+  quando_em timestamptz not null,
+  status text not null default 'aberta' check (status in ('aberta','aguardando','feita','cancelada','enviada')),
+  criado_em timestamptz not null default now(),
+  constraint chat_agendamentos_destino_check check ((sala_id is not null) <> (destinatario_id is not null))
+);
+create index if not exists chat_agendamentos_quando_idx on public.chat_agendamentos (status, quando_em);
+alter table public.chat_agendamentos enable row level security;
+drop policy if exists "chat_agendamentos_le" on public.chat_agendamentos;
+drop policy if exists "chat_agendamentos_cria" on public.chat_agendamentos;
+drop policy if exists "chat_agendamentos_atualiza" on public.chat_agendamentos;
+create policy "chat_agendamentos_le" on public.chat_agendamentos for select to authenticated
+  using (public.chat_eh_equipe() and (sala_id is not null or autor_id=auth.uid() or destinatario_id=auth.uid() or dono_id=auth.uid()));
+create policy "chat_agendamentos_cria" on public.chat_agendamentos for insert to authenticated
+  with check (public.chat_eh_equipe() and autor_id=auth.uid()
+    and (sala_id is null or public.chat_pode_postar_sala(sala_id)));
+create policy "chat_agendamentos_atualiza" on public.chat_agendamentos for update to authenticated
+  using (public.chat_eh_equipe() and (autor_id=auth.uid() or dono_id=auth.uid() or public.chat_eh_responsavel()))
+  with check (public.chat_eh_equipe());
+-- Trigger: cliente só muda status (feita/cancelada); resto é imutável.
+create or replace function public.chat_agendamentos_protege() returns trigger
+language plpgsql security definer set search_path=public as $$
+begin
+  if (new.tipo,new.texto,new.sala_id,new.destinatario_id,new.autor_id,new.dono_id,new.quando_em)
+     is distinct from (old.tipo,old.texto,old.sala_id,old.destinatario_id,old.autor_id,old.dono_id,old.quando_em)
+  then raise exception 'agendamento imutavel'; end if;
+  if old.status in ('feita','cancelada','enviada') then raise exception 'agendamento encerrado'; end if;
+  if new.status='enviada' and coalesce(current_setting('chat.enviando',true),'')='1' then return new; end if;
+  if new.status not in ('feita','cancelada') then raise exception 'status invalido'; end if;
+  return new;
+end $$;
+drop trigger if exists chat_agendamentos_protege_trg on public.chat_agendamentos;
+create trigger chat_agendamentos_protege_trg before update on public.chat_agendamentos
+  for each row execute function public.chat_agendamentos_protege();
+-- Envia programadas vencidas como o autor original. Qualquer equipe ativa
+-- com chat aberto chama a cada minuto; lock evita duplicar entre PCs.
+create or replace function public.chat_enviar_programadas() returns int
+language plpgsql security definer set search_path=public as $$
+declare n int := 0; a record;
+begin
+  if not public.chat_eh_equipe() then return 0; end if;
+  for a in select * from public.chat_agendamentos
+    where tipo='mensagem' and status='aguardando' and quando_em <= now()
+    order by quando_em for update skip locked limit 50 loop
+    insert into public.chat_mensagens (sala_id,destinatario_id,autor_id,texto)
+    values (a.sala_id,a.destinatario_id,a.autor_id,a.texto);
+    perform set_config('chat.enviando','1',true);
+    update public.chat_agendamentos set status='enviada' where id=a.id;
+    n := n + 1;
+  end loop;
+  return n;
+end $$;
+revoke all on function public.chat_enviar_programadas() from public, anon;
+grant execute on function public.chat_enviar_programadas() to authenticated;
+do $$ begin
+  if not exists (select 1 from pg_publication_tables where pubname='supabase_realtime'
+    and schemaname='public' and tablename='chat_agendamentos') then
+    alter publication supabase_realtime add table public.chat_agendamentos;
+  end if;
+end $$;
