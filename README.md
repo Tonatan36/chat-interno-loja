@@ -288,3 +288,7 @@ navegador.
 - Online é presença do navegador aberto; fechou a aba, sai da lista.
 - Recuperação de senha é manual pelo responsável no painel do Supabase
   (e-mail interno não recebe mensagem).
+
+## Tarefas, lembretes, arquivos e programadas (31/12/2026)
+Rodar `supabase/schema.sql` de novo (idempotente) cria `chat_agendamentos`.
+Botão ✅ Tarefas e lembretes abaixo do perfil: tarefa com dono/prazo ou lembrete na conversa aberta, sincronizado. 📁 Arquivos no topo lista anexos da conversa. 🕒 no composer programa a mensagem; ela envia no horário quando alguém da equipe estiver com o chat aberto (sem servidor/cron, não envia com todos fechados).

@@ -8,7 +8,7 @@
 // Tema antes de pintar (sem piscar): salvo no aparelho, senão o sistema.
 try{var t=localStorage.getItem('chat-tema');if(t!=='claro'&&t!=='escuro')t=matchMedia('(prefers-color-scheme: dark)').matches?'escuro':'claro';document.documentElement.dataset.tema=t;}catch(e){document.documentElement.dataset.tema='claro';}
 </script>
-<link rel="stylesheet" href="style.css?v=13">
+<link rel="stylesheet" href="style.css?v=14">
 <link rel="manifest" href="manifest.webmanifest">
 <meta name="theme-color" content="#2b2d56">
 <link rel="icon" href="f2e30d26-f081-4435-a977-0d5b37a580ae.png">
@@ -66,6 +66,7 @@ try{var t=localStorage.getItem('chat-tema');if(t!=='claro'&&t!=='escuro')t=match
     <div class="brand light"><span class="logo"><img src="f2e30d26-f081-4435-a977-0d5b37a580ae.png" alt="Logo Aço Forte" onerror="this.remove()"><span aria-hidden="true">AF</span></span><div><strong>Chat Interno</strong><small>da Loja</small></div></div>
     <div class="me"><button id="meAvatar" class="avatar avatar-btn" type="button" title="Trocar minha foto de perfil" aria-label="Trocar minha foto de perfil">E</button><input id="fotoInput" type="file" hidden accept="image/jpeg,image/png,image/webp,image/gif"><div><strong id="meNome">—</strong><small><span id="meSetor">Equipe</span> · <i class="dot"></i> online agora</small></div></div>
     <button id="temaBtn" class="ghost" type="button" aria-pressed="false">🌙 Modo escuro</button>
+    <button id="organizacaoBtn" class="ghost" type="button">✅ Tarefas e lembretes</button>
     <h2>SALAS</h2>
     <nav id="salas"></nav>
     <h2>EQUIPE — PRIVADO 🔒</h2>
@@ -86,7 +87,7 @@ try{var t=localStorage.getItem('chat-tema');if(t!=='claro'&&t!=='escuro')t=match
     <header>
       <button id="menuBtn" class="menu-btn" type="button" aria-label="Abrir menu de conversas" aria-expanded="false" aria-controls="sidebar">☰</button>
       <div class="chat-titulo"><h1 id="salaTitulo"># Sala Geral</h1><p id="salaSub">mensagens salvas na nuvem</p></div>
-      <span class="header-acoes"><button id="ligarBtn" class="ligar-btn" type="button" hidden title="Ligar (só áudio) para esta pessoa" aria-label="Ligar, só áudio">📞 Ligar</button><span id="conexaoPill" class="pill conexao-online"><i class="dot"></i> online</span></span>
+      <span class="header-acoes"><button id="arquivosBtn" class="ligar-btn" type="button" title="Arquivos desta conversa">📁 Arquivos</button><button id="ligarBtn" class="ligar-btn" type="button" hidden title="Ligar (só áudio) para esta pessoa" aria-label="Ligar, só áudio">📞 Ligar</button><span id="conexaoPill" class="pill conexao-online"><i class="dot"></i> online</span></span>
     </header>
     <div id="fixadoBar" class="fixado-bar" hidden></div>
     <div id="somenteLeituraBar" class="somente-bar" hidden>🔒 Avisos só leitura: só responsável/ADM postam aqui.</div>
@@ -116,6 +117,7 @@ try{var t=localStorage.getItem('chat-tema');if(t!=='claro'&&t!=='escuro')t=match
       <input id="anexoInput" type="file" hidden
         accept="application/pdf,image/jpeg,image/png,image/webp,image/gif,text/plain,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.openxmlformats-officedocument.wordprocessingml.document,audio/webm,audio/ogg,audio/mp4,audio/mpeg,.webm,.ogg,.oga,.m4a,.mp3">
       <span class="composer-campo"><span id="sugestoes" class="sugestoes" hidden></span><input id="texto" maxlength="2000" placeholder="Mensagem... @ menciona, / atalho" autocomplete="off"></span>
+      <button id="programarBtn" class="clip" type="button" title="Programar esta mensagem" aria-label="Programar mensagem">🕒</button>
       <button id="enqueteBtn" class="clip" type="button" title="Criar enquete rápida" aria-label="Criar enquete">📊</button>
       <button id="audioBtn" class="clip mic" type="button" title="Gravar áudio" aria-label="Gravar áudio">🎤</button>
       <button id="enviarBtn" class="primary" type="submit">Enviar ➤</button>
@@ -157,6 +159,34 @@ try{var t=localStorage.getItem('chat-tema');if(t!=='claro'&&t!=='escuro')t=match
   <button id="pendenciasFechar" class="secondary" type="button">Fechar</button></header>
   <div id="pendenciasLista" class="painel-lista"></div></div>
 </section>
-<script type="module" src="js/app.js?v=13"></script>
+
+<section id="organizacaoView" class="painel-wrap" hidden aria-label="Tarefas e lembretes">
+  <div class="painel-card"><header><div><h1>✅ Tarefas e lembretes</h1><p>Na conversa aberta. Sincroniza para a equipe no Supabase.</p></div>
+  <button id="organizacaoFechar" class="secondary" type="button">Fechar</button></header>
+  <form id="organizacaoForm" class="org-form">
+    <select id="orgTipo"><option value="tarefa">✅ Tarefa com dono</option><option value="lembrete">⏰ Lembrete</option></select>
+    <input id="orgTexto" maxlength="500" placeholder="Ex.: conferir romaneio" required>
+    <select id="orgDono" aria-label="Dono"></select>
+    <input id="orgQuando" type="datetime-local" required>
+    <button class="primary" type="submit">Salvar</button>
+  </form>
+  <p id="organizacaoErro" class="erro" role="alert"></p>
+  <div id="organizacaoLista" class="painel-lista"></div></div>
+</section>
+<section id="arquivosView" class="painel-wrap" hidden aria-label="Arquivos da conversa">
+  <div class="painel-card"><header><div><h1>📁 Arquivos</h1><p id="arquivosInfo">Só desta conversa, mais novos primeiro.</p></div>
+  <button id="arquivosFechar" class="secondary" type="button">Fechar</button></header>
+  <div id="arquivosLista" class="painel-lista"></div></div>
+</section>
+<section id="programarView" class="painel-wrap" hidden aria-label="Programar mensagem">
+  <div class="painel-card"><header><div><h1>🕒 Programar mensagem</h1><p>Envia nesta conversa no horário, quando alguém da equipe estiver com o chat aberto.</p></div>
+  <button id="programarFechar" class="secondary" type="button">Fechar</button></header>
+  <form id="programarForm" class="org-form">
+    <input id="programarTexto" maxlength="500" placeholder="Mensagem" required>
+    <input id="programarQuando" type="datetime-local" required>
+    <button class="primary" type="submit">Programar</button>
+  </form><p id="programarErro" class="erro" role="alert"></p></div>
+</section>
+<script type="module" src="js/app.js?v=14"></script>
 </body>
 </html>

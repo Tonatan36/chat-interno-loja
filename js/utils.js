@@ -668,3 +668,32 @@ export function tituloAba(total, alternando = false) {
   const rotulo = n > 99 ? '99+' : String(n);
   return alternando ? `(${rotulo}) Nova mensagem · Chat Loja` : `(${rotulo}) ${TITULO_BASE}`;
 }
+
+
+// --- Tarefa com dono/prazo, lembrete, programada, arquivos (31/12) ---
+export const TIPOS_AGENDAMENTO = { tarefa:'✅ Tarefa', lembrete:'⏰ Lembrete', mensagem:'🕒 Mensagem programada' };
+export function validarAgendamento(tipo, texto, quandoISO, agora = new Date()) {
+  if (!TIPOS_AGENDAMENTO[tipo]) return 'Tipo inválido.';
+  const t = String(texto || '').trim();
+  if (!t || t.length > 500) return 'Escreva o texto (até 500 letras).';
+  const q = new Date(quandoISO);
+  if (Number.isNaN(q.getTime())) return 'Escolha data e hora.';
+  if (tipo === 'mensagem' && q <= agora) return 'Mensagem programada precisa ser no futuro.';
+  return null;
+}
+export function agendamentosAbertos(lista, agora = new Date()) {
+  return (lista || []).filter(a => a && ['aberta','aguardando'].includes(a.status))
+    .sort((a,b) => new Date(a.quando_em) - new Date(b.quando_em));
+}
+export function agendamentoVencido(a, agora = new Date()) {
+  return Boolean(a && ['aberta','aguardando'].includes(a.status) && new Date(a.quando_em) <= agora);
+}
+export function arquivosDaConversa(mensagens, conversa, euId) {
+  return mensagensDaConversa(mensagens || [], conversa, euId)
+    .filter(m => m.anexo_path && !m.apagado_em)
+    .sort((a,b) => new Date(b.criado_em) - new Date(a.criado_em));
+}
+export function rotuloQuando(iso) {
+  const d = new Date(iso); if (Number.isNaN(d.getTime())) return '';
+  return d.toLocaleString('pt-BR', { day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' });
+}

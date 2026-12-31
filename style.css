@@ -241,3 +241,5 @@ html[data-tema="escuro"] .msg.minha .apagada,html[data-tema="escuro"] .msg.minha
 html[data-tema="escuro"] .dia-sep{background:#39426e;color:#f2f4ff}
 html[data-tema="escuro"] .confirmacao-info{color:#c3c9e8}
 html[data-tema="escuro"] .ligacao-tempo{color:#ffe98a!important}
+
+.org-form{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:12px 0}.org-form input,.org-form select{padding:10px;border:1px solid var(--borda,#ccc);border-radius:10px;background:var(--fundo,#fff);color:inherit}.org-item{display:flex;gap:8px;align-items:center;justify-content:space-between;padding:10px;border-bottom:1px solid #0002}.org-item.vencida{outline:2px solid #d97706;border-radius:10px}.org-meta{opacity:.75;font-size:.85em}
